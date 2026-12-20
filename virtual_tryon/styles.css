@@ -213,7 +213,7 @@ label.link { cursor: pointer; }
 
 .result-panel { position: sticky; top: 0; }
 .mirror { position: relative; border: 2px solid var(--ink); background: linear-gradient(var(--backdrop) 0 96%, #d6d6d2 96%); min-height: 420px; height: min(74vh, 860px); display: grid; place-items: center; overflow: hidden; }
-.mirror img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mirror img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .mirror p { color: var(--muted); font-size: 15px; margin: 0; padding: 20px; text-align: center; }
 .working { position: absolute; inset: 0; background: rgba(255, 255, 255, 0.82); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font-weight: 700; }
 .tape-spin { width: 54px; height: 54px; border-radius: 50%; border: 8px solid var(--tape); border-top-color: var(--ink); animation: spin 0.9s linear infinite; }
@@ -228,10 +228,12 @@ label.link { cursor: pointer; }
 @media (max-width: 760px) {
   .photo-layout { grid-template-columns: minmax(0, 1fr); }
   .result-panel { position: static; order: 1; border-top: 2px solid var(--ink) !important; }
-  .mirror { height: auto; min-height: 320px; }
-  .mirror img { height: auto; }
+  .mirror { height: auto; min-height: 0; aspect-ratio: 3 / 4; }
   .notice { padding-inline: 16px; }
 }
 
 #add-link, #add-photo { margin-top: 10px; }
 .tile-kind { border: 0; border-top: 1.5px solid var(--ink); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; padding: 5px 4px; width: 100%; }
+
+.tile.needs-kind .tile-kind { background: var(--pin); color: #fff; font-weight: 700; }
+.tile-kind { font-weight: 600; }

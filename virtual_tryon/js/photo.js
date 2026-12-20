@@ -69,6 +69,7 @@
       img.src = garmentSrc(g); img.alt = ''; img.loading = 'lazy';
       const name = document.createElement('span'); name.className = 'tile-name'; name.textContent = g.title;
       const src = document.createElement('span'); src.className = 'tile-src'; src.textContent = g.picked ? 'Selected' : g.source;
+      if ((g.kind || 'auto') === 'auto') li.classList.add('needs-kind');
       pick.append(img, name, src);
       pick.addEventListener('click', () => {
         if (!g.picked && state.closet.filter((x) => x.picked).length >= MAX_PICK) return showError($('link-error'), `You can try on up to ${MAX_PICK} garments at once.`);
@@ -78,9 +79,9 @@
       li.append(pick);
       const kind = document.createElement('select');
       kind.className = 'tile-kind'; kind.setAttribute('aria-label', `Type of item: ${g.title}`);
-      for (const k of KINDS) { const o = document.createElement('option'); o.value = k; o.textContent = k === 'auto' ? 'Type: auto' : k[0].toUpperCase() + k.slice(1); kind.append(o); }
+      for (const k of KINDS) { const o = document.createElement('option'); o.value = k; o.textContent = k === 'auto' ? 'Choose type' : k[0].toUpperCase() + k.slice(1); kind.append(o); }
       kind.value = g.kind || 'auto';
-      kind.addEventListener('change', () => { g.kind = kind.value; saveCloset(); });
+      kind.addEventListener('change', () => { g.kind = kind.value; g.description = ''; saveCloset(); renderCloset(); });
       li.append(kind);
       const tools = document.createElement('div'); tools.className = 'tile-tools';
       if (g.images.length > 1) {
@@ -159,7 +160,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'That link could not be read.');
       const picked = state.closet.filter((g) => g.picked).length < MAX_PICK;
-      state.closet.unshift({ title: data.title, source: data.source, link: data.link, images: data.images, idx: 0, picked });
+      state.closet.unshift({ title: data.title, source: data.source, link: data.link, images: data.images, idx: 0, picked, kind: data.kind || 'auto', description: data.description || '' });
       $('link-input').value = '';
       renderCloset(); saveCloset();
     } catch (e) {
@@ -174,6 +175,12 @@
       state.closet.unshift({ title: file.name.replace(/\.[^.]+$/, '') || 'Uploaded garment', source: 'Uploaded', images: [data], upload: true, picked });
       showError($('link-error'), '');
       renderCloset();
+      // Ask the server which item the photo shows, so the try-on copies the right thing.
+      const item = state.closet[0];
+      fetch('/api/describe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: data }) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((about) => { if (about && about.kind !== 'auto' && (item.kind || 'auto') === 'auto') { item.kind = about.kind; item.description = about.description; renderCloset(); } })
+        .catch(() => {});
     } catch (e) { showError($('link-error'), e.message); }
   }
 
@@ -187,10 +194,10 @@
     const tick = setInterval(() => { $('working-text').textContent = `Fitting the garment… ${Math.round((Date.now() - started) / 1000)}s`; }, 1000);
     try {
       const garments = await Promise.all(picked.map((g) => toJpeg(garmentSrc(g), 1280).catch(() => { throw new Error(`The photo for "${g.title}" could not be loaded. Try another photo of it.`); })));
-      const res = await fetch('/api/tryon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: state.person, garments, kinds: picked.map((g) => g.kind || 'auto'), size: state.personSize, note: $('note').value }) });
+      const res = await fetch('/api/tryon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: state.person, garments, kinds: picked.map((g) => g.kind || 'auto'), details: picked.map((g) => g.description || ''), size: state.personSize, note: $('note').value }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'The try-on failed. Try again.');
-      const result = { image: data.image, names: picked.map((g) => g.title).join(' + ') };
+      const result = { image: data.image, names: picked.map((g) => g.description || g.title).join(' + ') };
       state.results.unshift(result); state.results.length = Math.min(state.results.length, 8);
       state.shown = result; state.view = 'after';
       renderMirror();

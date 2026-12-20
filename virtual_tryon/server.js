@@ -5,7 +5,8 @@
  *
  * It serves the app and adds three endpoints the browser cannot do on its own:
  *   GET  /api/health            is photo try-on configured?
- *   POST /api/garment {url}     read a product page and return its photos
+ *   POST /api/garment {url}     read a product page and return its photos and which item is for sale
+ *   POST /api/describe {image}  work out which item an uploaded garment photo shows
  *   GET  /api/image?url=        fetch a product photo (retailer sites block cross-site reads)
  *   POST /api/tryon             person photo + garment photos -> generated try-on image
  */
@@ -19,6 +20,7 @@ const net = require('node:net');
 const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = process.env.GEMINI_API_KEY || '';
 const MODEL = process.env.TRYON_MODEL || 'gemini-2.5-flash-image';
+const DESCRIBE_MODEL = process.env.DESCRIBE_MODEL || 'gemini-flash-latest';
 const MOCK = process.env.TRYON_MOCK === '1'; // returns the person photo unchanged, for UI work without a key
 const ROOT = __dirname;
 const MAX_BODY = 30 * 1024 * 1024;
@@ -167,7 +169,9 @@ async function resolveUniqlo(link, guess) {
   }));
   const images = checks.filter(Boolean).slice(0, 8);
   if (!images.length) throw new HttpError(422, 'No photos found for that Uniqlo product. Paste the product photo\'s own address or upload it instead.');
-  return { title: `Uniqlo item ${guess.id}`, source: 'uniqlo.com', link, images };
+  // Comparing color variants shows which garment is the product: it is the one whose color changes.
+  const about = await describeFromUrls(images.slice(0, 3));
+  return { title: about.description || `Uniqlo item ${guess.id}`, source: 'uniqlo.com', link, images, ...about };
 }
 
 async function resolveGarment(link) {
@@ -175,11 +179,52 @@ async function resolveGarment(link) {
   if (uniqlo) return resolveUniqlo(link, uniqlo);
   const got = await fetchPublic(link, 'text/html,application/xhtml+xml,image/*;q=0.9', MAX_IMAGE);
   const host = new URL(got.url).hostname.replace(/^www\d?\./, '');
-  if (got.type.startsWith('image/')) return { title: 'Garment photo', source: host, link: got.url, images: [got.url] };
+  if (got.type.startsWith('image/')) return { title: 'Garment photo', source: host, link: got.url, images: [got.url], ...(await describeFromUrls([got.url])) };
   if (got.body.length > MAX_PAGE) throw new HttpError(413, 'That page is too large to read.');
   const product = parseProduct(got.body.toString('utf8'), got.url);
   if (!product.images.length) throw new HttpError(422, `No product photo found on ${host}. Paste the photo's own address or upload it instead.`);
-  return { title: product.title || host, source: host, link: got.url, images: product.images };
+  return { title: product.title || host, source: host, link: got.url, images: product.images, ...(await describeFromUrls(product.images.slice(0, 1), product.title)) };
+}
+
+/* ---------- working out which item in a product photo is for sale ---------- */
+
+const KINDS = new Set(['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory']);
+
+// Shop photos often show a whole outfit. Ask a fast vision model which item is the product, so the
+// try-on step can be told exactly what to copy. Returns { kind: 'auto' } when it cannot tell.
+async function describeGarment(images, title) {
+  const unknown = { kind: 'auto', description: '' };
+  if (MOCK || !API_KEY || !images.length) return unknown;
+  const several = images.length > 1;
+  const text = `These ${several ? `${images.length} photos are` : 'photo is'} from a clothing shop's product page.${several ? ' They show the SAME product in different colors, each styled with other clothes. The product is the item that appears in every photo with the same cut while its color changes between photos; garments that differ in cut, or stay the same color, are only styling.' : ' The photo may show a model wearing other clothes as styling.'}${title ? ` The page title is "${title}".` : ''}
+Identify the single item that is for sale. Give its kind, and a description of it as it appears in the FIRST photo: color, cut and material in at most 12 words, for example "black wide-leg cotton trousers".`;
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(DESCRIBE_MODEL)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text }, ...images.map((inline_data) => ({ inline_data }))] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: { type: 'OBJECT', properties: { kind: { type: 'STRING', enum: [...KINDS] }, description: { type: 'STRING' } }, required: ['kind', 'description'] },
+        },
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const json = await res.json();
+    if (!res.ok) { console.error('describe error:', res.status, json.error && json.error.message); return unknown; }
+    const out = JSON.parse(json.candidates[0].content.parts.map((p) => p.text || '').join(''));
+    return KINDS.has(out.kind) ? { kind: out.kind, description: String(out.description || '').slice(0, 120) } : unknown;
+  } catch (e) {
+    console.error('describe failed:', e.message);
+    return unknown;
+  }
+}
+
+async function describeFromUrls(urls, title) {
+  const got = await Promise.all(urls.map((u) => fetchPublic(u, 'image/jpeg,image/png,image/webp', MAX_IMAGE).catch(() => null)));
+  const images = got.filter((g) => g && /^image\/(png|jpeg|webp)$/.test(g.type)).map((g) => ({ mime_type: g.type, data: g.body.toString('base64') }));
+  return describeGarment(images, title);
 }
 
 /* ---------- try-on generation ---------- */
@@ -190,21 +235,34 @@ function splitDataUrl(dataUrl) {
   return { mime_type: m[1], data: m[2] };
 }
 
-const KINDS = new Set(['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory']);
+// How each kind of product goes onto the person.
+const ACTIONS = {
+  top: (d, n) => `Replace the top the person is wearing with the ${d} from product image ${n}.`,
+  bottom: (d, n) => `Replace the trousers, shorts or skirt the person is wearing with the ${d} from product image ${n}.`,
+  dress: (d, n) => `Replace the person's top and bottoms with the ${d} from product image ${n}.`,
+  outerwear: (d, n) => `Put the ${d} from product image ${n} on the person as an outer layer over their top.`,
+  shoes: (d, n) => `Replace the person's shoes with the ${d} from product image ${n}.`,
+  accessory: (d, n) => `Add the ${d} from product image ${n} to the person.`,
+};
+const NOUNS = { top: 'top', bottom: 'bottoms', dress: 'dress', outerwear: 'jacket or coat', shoes: 'shoes', accessory: 'accessory' };
 
-const PROMPT = (count, note, kinds = []) => `The first image is a photo of a real person. The next ${count === 1 ? 'image shows a clothing product' : `${count} images show clothing products`}.
-Create one photorealistic photo of the same person wearing ${count === 1 ? 'that garment' : 'all of those garments together'}, as a virtual try-on.
+function PROMPT(items, note) {
+  const edits = items.map((it, i) => {
+    const known = KINDS.has(it.kind);
+    const desc = it.description || (known ? NOUNS[it.kind] : 'main clothing item');
+    return `${i + 1}. ${known ? ACTIONS[it.kind](desc, i + 1) : `Dress the person in the ${desc} from product image ${i + 1}, replacing the garment of the same kind they are wearing.`}`;
+  }).join('\n');
+  return `Edit the first image, a photo of a person, as a virtual clothing try-on. The ${items.length === 1 ? 'second image is a shop product photo' : `other ${items.length} images are shop product photos, numbered in order`}.
 
-Rules:
-- Keep the person exactly as they are: face, hair, skin tone, body shape and size, pose, hands, background and lighting. Do not slim, enlarge or otherwise reshape the body.
-- Do not zoom, crop or move the camera. The person stays the same size and in the same place in the frame, and the background stays the same.
-- Each new garment replaces the garment of the same kind the person is wearing now: a new top replaces the current top, new trousers replace the current trousers, a dress replaces both. Remove the old garment completely. Never layer the new garment over the old one.
-- Where the new garment covers less than the old one, show the person's own skin, for example bare forearms below short sleeves.
-- Reproduce each garment faithfully: color, pattern, print, logos, fabric weight and texture, neckline, sleeve length, hem and overall length. A thin T-shirt must stay a thin T-shirt.
-- If a product image shows a model, use only the garment and ignore that model.
-- Clothing that the new garments do not replace stays unchanged.
-- Show how the garment would really drape and fit on this person's body, with natural folds and shadows.
-- No text, borders or collage.${kinds.some((k) => KINDS.has(k)) ? `\nThe product images are, in order: ${kinds.map((k) => (KINDS.has(k) ? k : 'clothing item')).join(', ')}.` : ''}${note ? `\nExtra instruction from the wearer: ${note}` : ''}`;
+Make ${items.length === 1 ? 'this change' : 'these changes'}:
+${edits}
+
+The edit must be clearly visible: the person ends up wearing the product, in the product's own color, cut and fabric, draped realistically on this person's body with natural folds and shadows. The old garment it replaces is gone, not layered underneath. Where the product covers less than the old garment, show the person's own skin.
+
+A product photo may show a model in a whole outfit. Use only the item named above and ignore the model and everything else they wear.
+
+Everything else stays as it is in the first image: the person's face, hair, glasses, body shape and size, pose, hands and what they hold, their other clothes, the background, the lighting and the framing. Clothes that are not being replaced keep their shape and how they sit, for example a shirt worn untucked stays untucked. Do not slim or reshape the body, and do not zoom or crop. Never copy captions, size labels or any other text from a product photo, and add no text or borders.${note ? `\nExtra instruction from the wearer: ${note}` : ''}`;
+}
 
 const RATIOS = { '1:1': 1, '2:3': 2 / 3, '3:2': 3 / 2, '3:4': 3 / 4, '4:3': 4 / 3, '4:5': 4 / 5, '5:4': 5 / 4, '9:16': 9 / 16, '16:9': 16 / 9 };
 
@@ -215,10 +273,10 @@ function nearestRatio(size) {
   return Object.keys(RATIOS).reduce((best, k) => (Math.abs(Math.log(RATIOS[k] / (w / h))) < Math.abs(Math.log(RATIOS[best] / (w / h))) ? k : best));
 }
 
-async function generateTryOn(person, garments, note, kinds, size) {
+async function generateTryOn(person, garments, note, items, size) {
   if (MOCK) return person;
   if (!API_KEY) throw new HttpError(503, 'Photo try-on is not set up yet: start the server with GEMINI_API_KEY set.');
-  const parts = [{ text: PROMPT(garments.length, note, kinds) }, { inline_data: splitDataUrl(person) }, ...garments.map((g) => ({ inline_data: splitDataUrl(g) }))];
+  const parts = [{ text: PROMPT(garments.map((_, i) => items[i] || {}), note) }, { inline_data: splitDataUrl(person) }, ...garments.map((g) => ({ inline_data: splitDataUrl(g) }))];
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`, {
@@ -275,15 +333,19 @@ async function api(req, res, url) {
     const { url: link } = await readJson(req);
     return send(res, 200, await resolveGarment(String(link || '').trim()));
   }
+  if (url.pathname === '/api/describe' && req.method === 'POST') {
+    const { image } = await readJson(req);
+    return send(res, 200, await describeGarment([splitDataUrl(image)]));
+  }
   if (url.pathname === '/api/image' && req.method === 'GET') {
     const got = await fetchPublic(url.searchParams.get('url') || '', 'image/avif,image/webp,image/*', MAX_IMAGE);
     if (!/^image\/(png|jpeg|webp|avif|gif)$/.test(got.type)) throw new HttpError(415, 'That link is not an image.');
     return send(res, 200, got.body, got.type, { 'Cache-Control': 'private, max-age=3600' });
   }
   if (url.pathname === '/api/tryon' && req.method === 'POST') {
-    const { person, garments, note, kinds, size } = await readJson(req);
+    const { person, garments, note, kinds, details, size } = await readJson(req);
     if (!person || !Array.isArray(garments) || !garments.length || garments.length > 3) throw new HttpError(400, 'Send one photo of yourself and one to three garments.');
-    const image = await generateTryOn(person, garments, String(note || '').slice(0, 300), Array.isArray(kinds) ? kinds.slice(0, 3).map(String) : [], size);
+    const image = await generateTryOn(person, garments, String(note || '').slice(0, 300), garments.map((_, i) => ({ kind: String((kinds || [])[i] || ''), description: String((details || [])[i] || '').slice(0, 120) })), size);
     return send(res, 200, { image });
   }
   throw new HttpError(404, 'Not found.');
