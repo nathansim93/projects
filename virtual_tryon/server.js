@@ -197,13 +197,25 @@ Create one photorealistic photo of the same person wearing ${count === 1 ? 'that
 
 Rules:
 - Keep the person exactly as they are: face, hair, skin tone, body shape and size, pose, hands, background and lighting. Do not slim, enlarge or otherwise reshape the body.
-- Reproduce each garment faithfully: color, pattern, print, logos, fabric texture, neckline, sleeve length and overall length.
+- Do not zoom, crop or move the camera. The person stays the same size and in the same place in the frame, and the background stays the same.
+- Each new garment replaces the garment of the same kind the person is wearing now: a new top replaces the current top, new trousers replace the current trousers, a dress replaces both. Remove the old garment completely. Never layer the new garment over the old one.
+- Where the new garment covers less than the old one, show the person's own skin, for example bare forearms below short sleeves.
+- Reproduce each garment faithfully: color, pattern, print, logos, fabric weight and texture, neckline, sleeve length, hem and overall length. A thin T-shirt must stay a thin T-shirt.
 - If a product image shows a model, use only the garment and ignore that model.
-- Replace only the clothing that the new garments cover. Leave everything else the person is wearing unchanged.
+- Clothing that the new garments do not replace stays unchanged.
 - Show how the garment would really drape and fit on this person's body, with natural folds and shadows.
-- Same framing and aspect ratio as the person's photo. No text, borders or collage.${kinds.some((k) => KINDS.has(k)) ? `\nThe product images are, in order: ${kinds.map((k) => (KINDS.has(k) ? k : 'clothing item')).join(', ')}.` : ''}${note ? `\nExtra instruction from the wearer: ${note}` : ''}`;
+- No text, borders or collage.${kinds.some((k) => KINDS.has(k)) ? `\nThe product images are, in order: ${kinds.map((k) => (KINDS.has(k) ? k : 'clothing item')).join(', ')}.` : ''}${note ? `\nExtra instruction from the wearer: ${note}` : ''}`;
 
-async function generateTryOn(person, garments, note, kinds) {
+const RATIOS = { '1:1': 1, '2:3': 2 / 3, '3:2': 3 / 2, '3:4': 3 / 4, '4:3': 4 / 3, '4:5': 4 / 5, '5:4': 5 / 4, '9:16': 9 / 16, '16:9': 16 / 9 };
+
+// The closest output shape the image model offers for a photo of this size.
+function nearestRatio(size) {
+  const [w, h] = Array.isArray(size) ? size.map(Number) : [];
+  if (!(w > 0 && h > 0)) return null;
+  return Object.keys(RATIOS).reduce((best, k) => (Math.abs(Math.log(RATIOS[k] / (w / h))) < Math.abs(Math.log(RATIOS[best] / (w / h))) ? k : best));
+}
+
+async function generateTryOn(person, garments, note, kinds, size) {
   if (MOCK) return person;
   if (!API_KEY) throw new HttpError(503, 'Photo try-on is not set up yet: start the server with GEMINI_API_KEY set.');
   const parts = [{ text: PROMPT(garments.length, note, kinds) }, { inline_data: splitDataUrl(person) }, ...garments.map((g) => ({ inline_data: splitDataUrl(g) }))];
@@ -212,7 +224,7 @@ async function generateTryOn(person, garments, note, kinds) {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
-      body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseModalities: ['IMAGE'] } }),
+      body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseModalities: ['IMAGE'], ...(nearestRatio(size) ? { imageConfig: { aspectRatio: nearestRatio(size) } } : {}) } }),
       signal: AbortSignal.timeout(120000),
     });
   } catch (e) {
@@ -269,9 +281,9 @@ async function api(req, res, url) {
     return send(res, 200, got.body, got.type, { 'Cache-Control': 'private, max-age=3600' });
   }
   if (url.pathname === '/api/tryon' && req.method === 'POST') {
-    const { person, garments, note, kinds } = await readJson(req);
+    const { person, garments, note, kinds, size } = await readJson(req);
     if (!person || !Array.isArray(garments) || !garments.length || garments.length > 3) throw new HttpError(400, 'Send one photo of yourself and one to three garments.');
-    const image = await generateTryOn(person, garments, String(note || '').slice(0, 300), Array.isArray(kinds) ? kinds.slice(0, 3).map(String) : []);
+    const image = await generateTryOn(person, garments, String(note || '').slice(0, 300), Array.isArray(kinds) ? kinds.slice(0, 3).map(String) : [], size);
     return send(res, 200, { image });
   }
   throw new HttpError(404, 'Not found.');
@@ -306,4 +318,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseProduct, isPrivateAddress, uniqloImages, server };
+module.exports = { parseProduct, isPrivateAddress, uniqloImages, nearestRatio, server };

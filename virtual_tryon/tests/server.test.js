@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseProduct, isPrivateAddress, uniqloImages } = require('../server.js');
+const { parseProduct, isPrivateAddress, uniqloImages, nearestRatio } = require('../server.js');
 
 test('reads product photos and name from JSON-LD and Open Graph tags', () => {
   const html = `<html><head><title>Shop</title>
@@ -31,4 +31,11 @@ test('Uniqlo links map to photo addresses, chosen color first', () => {
   assert.equal(g.urls[0], 'https://image.uniqlo.com/UQ/ST3/us/imagesgoods/455365/item/usgoods_69_455365_3x4.jpg');
   assert.equal(uniqloImages('https://www.uniqlo.com/us/en/women'), null);
   assert.equal(uniqloImages('https://notuniqlo.com/us/en/products/E455365-000'), null);
+});
+
+test('output shape follows the photo', () => {
+  assert.equal(nearestRatio([1024, 1024]), '1:1');
+  assert.equal(nearestRatio([1152, 1536]), '3:4');
+  assert.equal(nearestRatio([1080, 1920]), '9:16');
+  assert.equal(nearestRatio(undefined), null);
 });

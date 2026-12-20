@@ -140,6 +140,8 @@
   async function setPerson(file) {
     try {
       state.person = await fileToJpeg(file, 1536);
+      const dims = await loadImage(state.person);
+      state.personSize = [dims.naturalWidth, dims.naturalHeight];
       $('person-thumb').src = state.person; $('person-thumb').hidden = false;
       $('person-prompt').innerHTML = '<strong>Change photo</strong>';
       state.shown = null; state.results = [];
@@ -185,7 +187,7 @@
     const tick = setInterval(() => { $('working-text').textContent = `Fitting the garment… ${Math.round((Date.now() - started) / 1000)}s`; }, 1000);
     try {
       const garments = await Promise.all(picked.map((g) => toJpeg(garmentSrc(g), 1280).catch(() => { throw new Error(`The photo for "${g.title}" could not be loaded. Try another photo of it.`); })));
-      const res = await fetch('/api/tryon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: state.person, garments, kinds: picked.map((g) => g.kind || 'auto'), note: $('note').value }) });
+      const res = await fetch('/api/tryon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: state.person, garments, kinds: picked.map((g) => g.kind || 'auto'), size: state.personSize, note: $('note').value }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'The try-on failed. Try again.');
       const result = { image: data.image, names: picked.map((g) => g.title).join(' + ') };
