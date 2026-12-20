@@ -222,6 +222,7 @@ async function generateTryOn(person, garments, note, kinds) {
   if (!res.ok) {
     const msg = (json.error && json.error.message) || `status ${res.status}`;
     console.error('try-on API error:', res.status, msg);
+    if (res.status === 429 && /free tier/i.test(JSON.stringify(json))) throw new HttpError(402, "This Gemini API key is on Google's free plan, which does not include image generation. Turn on billing for the key's project in Google AI Studio, then try again.");
     if (res.status === 429) throw new HttpError(429, 'The image service is busy or out of quota. Try again in a minute.');
     if (res.status === 401 || res.status === 403 || /api key/i.test(msg)) throw new HttpError(503, 'The image service rejected the API key.');
     throw new HttpError(502, `The image service returned an error: ${msg}`);

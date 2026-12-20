@@ -13,7 +13,7 @@ There are two parts:
 GEMINI_API_KEY=your-key node server.js
 ```
 
-Then open http://localhost:3000. The server has no dependencies and needs Node 20 or newer. Get a key from Google AI Studio; image generation is billed per image.
+Then open http://localhost:3000. The server has no dependencies and needs Node 20 or newer. Get a key from Google AI Studio (aistudio.google.com/apikey). Image generation is not included in Google's free plan: billing must be turned on for the key's project, and each image is then charged.
 
 Other settings: `PORT` (default 3000), `TRYON_MODEL` (default `gemini-2.5-flash-image`), and `TRYON_MOCK=1` to run without a key (the "result" is your own photo, for working on the interface).
 
