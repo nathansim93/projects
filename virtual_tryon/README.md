@@ -17,6 +17,14 @@ Then open http://localhost:3000. The server has no dependencies and needs Node 2
 
 Other settings: `PORT` (default 3000), `TRYON_MODEL` (default `gemini-2.5-flash-image`), `DESCRIBE_MODEL` (default `gemini-flash-latest`), and `TRYON_MOCK=1` to run without a key (the "result" is your own photo, for working on the interface).
 
+## Putting it online
+
+The app is a single Node web service with no dependencies, so any Node host works. On Render (render.com): create a Web Service from this repository, choose the branch that holds the app, set Root Directory to `virtual_tryon`, Build Command to `npm install` and Start Command to `npm start`, and add these environment variables:
+
+- `GEMINI_API_KEY`: your Gemini key.
+- `APP_PASSWORD`: a passcode visitors must enter. Always set this on a public host; without it anyone with the link can spend your API credit.
+- `TRYON_DAILY_LIMIT` (optional): the most try-on images generated per day across all visitors. Default 100.
+
 ## How photo try-on works
 
 1. The browser shrinks your photo to at most 1536 px and keeps it in the page; nothing is saved on the server.

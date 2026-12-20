@@ -3,6 +3,9 @@
  *
  *   GEMINI_API_KEY=your-key node server.js
  *
+ * When hosting it publicly, also set APP_PASSWORD (visitors must enter it) and optionally
+ * TRYON_DAILY_LIMIT (default 100 generated images a day).
+ *
  * It serves the app and adds three endpoints the browser cannot do on its own:
  *   GET  /api/health            is photo try-on configured?
  *   POST /api/garment {url}     read a product page and return its photos and which item is for sale
@@ -16,12 +19,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const dns = require('node:dns').promises;
 const net = require('node:net');
+const crypto = require('node:crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = process.env.GEMINI_API_KEY || '';
 const MODEL = process.env.TRYON_MODEL || 'gemini-2.5-flash-image';
 const DESCRIBE_MODEL = process.env.DESCRIBE_MODEL || 'gemini-flash-latest';
 const MOCK = process.env.TRYON_MOCK === '1'; // returns the person photo unchanged, for UI work without a key
+// When the app is on the public internet, a passcode keeps strangers from spending the API credit.
+const PASSCODE = process.env.APP_PASSWORD || '';
+const PASS_TOKEN = crypto.createHash('sha256').update(`fitroom:${PASSCODE}`).digest('hex');
+const DAILY_LIMIT = Number(process.env.TRYON_DAILY_LIMIT) || 100; // generated images per day, across all visitors
 const ROOT = __dirname;
 const MAX_BODY = 30 * 1024 * 1024;
 const MAX_IMAGE = 12 * 1024 * 1024;
@@ -306,6 +314,34 @@ async function generateTryOn(person, garments, note, items, size) {
   return `data:${img.mimeType || img.mime_type || 'image/png'};base64,${img.data}`;
 }
 
+/* ---------- access control and spending limit ---------- */
+
+const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+function authed(req) {
+  if (!PASSCODE) return true;
+  const m = /(?:^|;\s*)fitroom=([a-f0-9]{64})/.exec(req.headers.cookie || '');
+  return Boolean(m) && same(m[1], PASS_TOKEN);
+}
+
+const attempts = new Map(); // address -> { count, resetAt }
+function allowAttempt(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const now = Date.now();
+  const a = attempts.get(ip);
+  if (!a || a.resetAt < now) { attempts.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 }); return true; }
+  a.count += 1;
+  return a.count <= 10;
+}
+
+const usage = { day: '', count: 0 };
+function spendOne() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (usage.day !== day) { usage.day = day; usage.count = 0; }
+  if (usage.count >= DAILY_LIMIT) throw new HttpError(429, `Today's limit of ${DAILY_LIMIT} try-ons has been reached. It resets at midnight UTC.`);
+  usage.count += 1;
+}
+
 /* ---------- http plumbing ---------- */
 
 function readJson(req) {
@@ -328,7 +364,16 @@ function send(res, status, body, type = 'application/json; charset=utf-8', extra
 }
 
 async function api(req, res, url) {
-  if (url.pathname === '/api/health') return send(res, 200, { tryOn: MOCK || Boolean(API_KEY), mock: MOCK });
+  if (url.pathname === '/api/health') return send(res, 200, { tryOn: MOCK || Boolean(API_KEY), mock: MOCK, locked: !authed(req) });
+  if (url.pathname === '/api/unlock' && req.method === 'POST') {
+    if (!allowAttempt(req)) throw new HttpError(429, 'Too many attempts. Wait ten minutes and try again.');
+    const { passcode } = await readJson(req);
+    const given = crypto.createHash('sha256').update(`fitroom:${String(passcode || '')}`).digest('hex');
+    if (!PASSCODE || !same(given, PASS_TOKEN)) throw new HttpError(401, 'That passcode is not right.');
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    return send(res, 200, { ok: true }, undefined, { 'Set-Cookie': `fitroom=${PASS_TOKEN}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}` });
+  }
+  if (!authed(req)) throw new HttpError(401, 'Enter the passcode to use FitRoom.');
   if (url.pathname === '/api/garment' && req.method === 'POST') {
     const { url: link } = await readJson(req);
     return send(res, 200, await resolveGarment(String(link || '').trim()));
@@ -345,6 +390,7 @@ async function api(req, res, url) {
   if (url.pathname === '/api/tryon' && req.method === 'POST') {
     const { person, garments, note, kinds, details, size } = await readJson(req);
     if (!person || !Array.isArray(garments) || !garments.length || garments.length > 3) throw new HttpError(400, 'Send one photo of yourself and one to three garments.');
+    if (!MOCK) spendOne();
     const image = await generateTryOn(person, garments, String(note || '').slice(0, 300), garments.map((_, i) => ({ kind: String((kinds || [])[i] || ''), description: String((details || [])[i] || '').slice(0, 120) })), size);
     return send(res, 200, { image });
   }
@@ -376,8 +422,9 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`FitRoom running at http://localhost:${PORT}`);
+    console.log(PASSCODE ? 'Passcode protection is on.' : 'No APP_PASSWORD set: anyone who can reach this address can use it.');
     console.log(MOCK ? 'Mock mode: try-on returns your photo unchanged.' : API_KEY ? `Photo try-on ready (model ${MODEL}).` : 'GEMINI_API_KEY is not set: photo try-on is off, fit and color tools still work.');
   });
 }
 
-module.exports = { parseProduct, isPrivateAddress, uniqloImages, nearestRatio, server };
+module.exports = { parseProduct, isPrivateAddress, uniqloImages, nearestRatio, authed, spendOne, server };

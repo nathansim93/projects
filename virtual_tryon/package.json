@@ -1,0 +1,13 @@
+{
+  "name": "fitroom",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Virtual try-on: photo try-on plus fit and color advice",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

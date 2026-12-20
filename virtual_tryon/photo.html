@@ -16,6 +16,12 @@
   </header>
 
   <p class="notice" id="notice" hidden></p>
+  <form class="notice lock" id="lock" hidden>
+    <label for="passcode">This FitRoom is private. Enter the passcode to use it.</label>
+    <input id="passcode" type="password" autocomplete="current-password" required />
+    <button type="submit">Unlock</button>
+    <span id="lock-error" role="alert"></span>
+  </form>
 
   <main class="layout photo-layout">
     <section class="panel" aria-labelledby="you-h">

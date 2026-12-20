@@ -241,16 +241,34 @@
   $('go').addEventListener('click', tryOn);
   $('view-toggle').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { state.view = b.dataset.view; renderMirror(); } });
 
-  fetch('/api/health').then((r) => (r.ok ? r.json() : Promise.reject())).then((h) => {
-    state.ready = h.tryOn;
-    if (h.mock) { $('notice').textContent = 'Demo mode: the server returns your photo unchanged. Set GEMINI_API_KEY to generate real try-ons.'; $('notice').hidden = false; }
-    else if (!h.tryOn) { $('notice').textContent = 'Photo try-on is switched off because the server has no API key. Start it with GEMINI_API_KEY set.'; $('notice').hidden = false; }
-    updateGo();
-  }).catch(() => {
-    $('notice').textContent = 'Photo try-on needs the FitRoom server, which is not running here. Download the project and run "node server.js", then open http://localhost:3000. The Fit and color page works without it.';
-    $('notice').hidden = false;
+  function checkServer() {
+    return fetch('/api/health').then((r) => (r.ok ? r.json() : Promise.reject())).then((h) => {
+      $('lock').hidden = !h.locked;
+      state.ready = h.tryOn && !h.locked;
+      const msg = h.locked ? '' : h.mock ? 'Demo mode: the server returns your photo unchanged. Set GEMINI_API_KEY to generate real try-ons.'
+        : !h.tryOn ? 'Photo try-on is switched off because the server has no API key. Start it with GEMINI_API_KEY set.' : '';
+      $('notice').textContent = msg; $('notice').hidden = !msg;
+      updateGo();
+      if (!h.locked) renderCloset(); // garment photos load only once unlocked
+    }).catch(() => {
+      $('notice').textContent = 'Photo try-on needs the FitRoom server, which is not running here. Download the project and run "node server.js", then open http://localhost:3000. The Fit and color page works without it.';
+      $('notice').hidden = false;
+    });
+  }
+
+  $('lock').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('lock-error').textContent = '';
+    try {
+      const res = await fetch('/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passcode: $('passcode').value }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not unlock.');
+      $('passcode').value = '';
+      await checkServer();
+    } catch (err) { $('lock-error').textContent = err.message; }
   });
 
+  checkServer();
   renderCloset();
   renderMirror();
 }
