@@ -27,13 +27,24 @@
       </label>
       <p class="hint">Works best with a front-facing, full-body or waist-up photo in good light, with your arms away from your body. Your photo stays in this tab and is sent only to generate the try-on.</p>
 
-      <h2 id="closet-h" class="step">2. Add clothes</h2>
-      <form id="link-form" class="save-look">
-        <input id="link-input" type="url" inputmode="url" placeholder="Paste a product link" aria-label="Product link" required />
-        <button type="submit" id="link-add">Add</button>
-      </form>
-      <p class="hint">Paste a product page from a shop such as H&amp;M or Uniqlo, or the address of a product photo. If a shop blocks the link, <label class="link" for="garment-file">upload the garment photo</label> instead.</p>
-      <input type="file" id="garment-file" accept="image/png,image/jpeg,image/webp" hidden />
+      <h2 id="closet-h" class="step">2. What do you want to try on?</h2>
+      <div class="seg wide" id="add-mode" role="group" aria-label="How to add clothing">
+        <button type="button" data-mode="link" class="on">Paste a link</button><button type="button" data-mode="photo">Upload a photo</button>
+      </div>
+      <div id="add-link">
+        <form id="link-form" class="save-look">
+          <input id="link-input" type="url" inputmode="url" placeholder="https://www.uniqlo.com/…" aria-label="Product link" required />
+          <button type="submit" id="link-add">Add</button>
+        </form>
+        <p class="hint">Paste a product page from an online shop, or the address of a product photo. Uniqlo links work directly. Some shops, such as H&amp;M, block this: for those, switch to Upload a photo.</p>
+      </div>
+      <div id="add-photo" hidden>
+        <label class="drop" id="garment-drop">
+          <input type="file" id="garment-file" accept="image/png,image/jpeg,image/webp" multiple />
+          <span><strong>Choose photos</strong> of the clothing, or drop them here</span>
+        </label>
+        <p class="hint">Any picture of the item works: a product photo, a screenshot from a shop, or a photo of something you own. You can also paste a copied image anywhere on this page.</p>
+      </div>
       <p class="form-error" id="link-error" role="alert" hidden></p>
       <ul class="closet" id="closet" aria-label="Your clothes"></ul>
 

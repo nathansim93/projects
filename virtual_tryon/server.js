@@ -190,7 +190,9 @@ function splitDataUrl(dataUrl) {
   return { mime_type: m[1], data: m[2] };
 }
 
-const PROMPT = (count, note) => `The first image is a photo of a real person. The next ${count === 1 ? 'image shows a clothing product' : `${count} images show clothing products`}.
+const KINDS = new Set(['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory']);
+
+const PROMPT = (count, note, kinds = []) => `The first image is a photo of a real person. The next ${count === 1 ? 'image shows a clothing product' : `${count} images show clothing products`}.
 Create one photorealistic photo of the same person wearing ${count === 1 ? 'that garment' : 'all of those garments together'}, as a virtual try-on.
 
 Rules:
@@ -199,12 +201,12 @@ Rules:
 - If a product image shows a model, use only the garment and ignore that model.
 - Replace only the clothing that the new garments cover. Leave everything else the person is wearing unchanged.
 - Show how the garment would really drape and fit on this person's body, with natural folds and shadows.
-- Same framing and aspect ratio as the person's photo. No text, borders or collage.${note ? `\nExtra instruction from the wearer: ${note}` : ''}`;
+- Same framing and aspect ratio as the person's photo. No text, borders or collage.${kinds.some((k) => KINDS.has(k)) ? `\nThe product images are, in order: ${kinds.map((k) => (KINDS.has(k) ? k : 'clothing item')).join(', ')}.` : ''}${note ? `\nExtra instruction from the wearer: ${note}` : ''}`;
 
-async function generateTryOn(person, garments, note) {
+async function generateTryOn(person, garments, note, kinds) {
   if (MOCK) return person;
   if (!API_KEY) throw new HttpError(503, 'Photo try-on is not set up yet: start the server with GEMINI_API_KEY set.');
-  const parts = [{ text: PROMPT(garments.length, note) }, { inline_data: splitDataUrl(person) }, ...garments.map((g) => ({ inline_data: splitDataUrl(g) }))];
+  const parts = [{ text: PROMPT(garments.length, note, kinds) }, { inline_data: splitDataUrl(person) }, ...garments.map((g) => ({ inline_data: splitDataUrl(g) }))];
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`, {
@@ -266,9 +268,9 @@ async function api(req, res, url) {
     return send(res, 200, got.body, got.type, { 'Cache-Control': 'private, max-age=3600' });
   }
   if (url.pathname === '/api/tryon' && req.method === 'POST') {
-    const { person, garments, note } = await readJson(req);
+    const { person, garments, note, kinds } = await readJson(req);
     if (!person || !Array.isArray(garments) || !garments.length || garments.length > 3) throw new HttpError(400, 'Send one photo of yourself and one to three garments.');
-    const image = await generateTryOn(person, garments, String(note || '').slice(0, 300));
+    const image = await generateTryOn(person, garments, String(note || '').slice(0, 300), Array.isArray(kinds) ? kinds.slice(0, 3).map(String) : []);
     return send(res, 200, { image });
   }
   throw new HttpError(404, 'Not found.');

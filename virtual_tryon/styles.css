@@ -232,3 +232,6 @@ label.link { cursor: pointer; }
   .mirror img { height: auto; }
   .notice { padding-inline: 16px; }
 }
+
+#add-link, #add-photo { margin-top: 10px; }
+.tile-kind { border: 0; border-top: 1.5px solid var(--ink); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; padding: 5px 4px; width: 100%; }

@@ -3,6 +3,7 @@
 {
   const STORE = 'fitroom.closet.v1';
   const MAX_PICK = 3;
+  const KINDS = ['auto', 'top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory'];
   const $ = (id) => document.getElementById(id);
 
   const state = { person: null, closet: [], results: [], shown: null, view: 'after', busy: false, ready: false };
@@ -56,7 +57,7 @@
     if (!state.closet.length) {
       const li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = 'No clothes yet. Paste a link above.';
+      li.textContent = 'Nothing added yet. Paste a link or upload a photo above.';
       list.append(li);
     }
     state.closet.forEach((g, i) => {
@@ -75,6 +76,12 @@
         g.picked = !g.picked; renderCloset(); saveCloset();
       });
       li.append(pick);
+      const kind = document.createElement('select');
+      kind.className = 'tile-kind'; kind.setAttribute('aria-label', `Type of item: ${g.title}`);
+      for (const k of KINDS) { const o = document.createElement('option'); o.value = k; o.textContent = k === 'auto' ? 'Type: auto' : k[0].toUpperCase() + k.slice(1); kind.append(o); }
+      kind.value = g.kind || 'auto';
+      kind.addEventListener('change', () => { g.kind = kind.value; saveCloset(); });
+      li.append(kind);
       const tools = document.createElement('div'); tools.className = 'tile-tools';
       if (g.images.length > 1) {
         const next = document.createElement('button');
@@ -178,7 +185,7 @@
     const tick = setInterval(() => { $('working-text').textContent = `Fitting the garment… ${Math.round((Date.now() - started) / 1000)}s`; }, 1000);
     try {
       const garments = await Promise.all(picked.map((g) => toJpeg(garmentSrc(g), 1280).catch(() => { throw new Error(`The photo for "${g.title}" could not be loaded. Try another photo of it.`); })));
-      const res = await fetch('/api/tryon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: state.person, garments, note: $('note').value }) });
+      const res = await fetch('/api/tryon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: state.person, garments, kinds: picked.map((g) => g.kind || 'auto'), note: $('note').value }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'The try-on failed. Try again.');
       const result = { image: data.image, names: picked.map((g) => g.title).join(' + ') };
@@ -202,7 +209,26 @@
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) setPerson(e.dataTransfer.files[0]); });
   $('link-form').addEventListener('submit', (e) => { e.preventDefault(); const v = $('link-input').value.trim(); if (v) addLink(v); });
-  $('garment-file').addEventListener('change', (e) => { if (e.target.files[0]) addUpload(e.target.files[0]); e.target.value = ''; });
+  const addFiles = async (files) => { for (const f of [...files].slice(0, 6)) await addUpload(f); };
+  $('garment-file').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+  const gdrop = $('garment-drop');
+  gdrop.addEventListener('dragover', (e) => { e.preventDefault(); gdrop.classList.add('over'); });
+  gdrop.addEventListener('dragleave', () => gdrop.classList.remove('over'));
+  gdrop.addEventListener('drop', (e) => { e.preventDefault(); gdrop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+  const setMode = (mode) => {
+    $('add-link').hidden = mode !== 'link'; $('add-photo').hidden = mode !== 'photo';
+    for (const b of $('add-mode').children) b.classList.toggle('on', b.dataset.mode === mode);
+    showError($('link-error'), '');
+  };
+  $('add-mode').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
+  // A copied image or product link can be pasted anywhere on the page.
+  document.addEventListener('paste', (e) => {
+    const images = [...(e.clipboardData ? e.clipboardData.files : [])].filter((f) => /^image\//.test(f.type));
+    if (images.length) { e.preventDefault(); setMode('photo'); addFiles(images); return; }
+    if (e.target.closest && e.target.closest('input, textarea')) return;
+    const text = e.clipboardData ? e.clipboardData.getData('text').trim() : '';
+    if (/^https:\/\/\S+$/.test(text)) { setMode('link'); addLink(text); }
+  });
   $('go').addEventListener('click', tryOn);
   $('view-toggle').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { state.view = b.dataset.view; renderMirror(); } });
 
