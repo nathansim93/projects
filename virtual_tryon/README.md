@@ -2,9 +2,32 @@
 
 A browser app for trying clothes on a body built from your own measurements. It shows how each size fits and which colors suit you, before you buy anything.
 
-Open `index.html` in a browser. There is no build step and nothing to install.
+There are two parts:
 
-## What it does
+- **Photo try-on** (`photo.html`): upload a photo of yourself, add clothes by pasting product links, and get a realistic generated image of you wearing them. Needs the server below.
+- **Fit and color** (`index.html`): a mannequin built from your measurements, with size and color advice. Works by opening the file directly.
+
+## Running it
+
+```bash
+GEMINI_API_KEY=your-key node server.js
+```
+
+Then open http://localhost:3000. The server has no dependencies and needs Node 20 or newer. Get a key from Google AI Studio; image generation is billed per image.
+
+Other settings: `PORT` (default 3000), `TRYON_MODEL` (default `gemini-2.5-flash-image`), and `TRYON_MOCK=1` to run without a key (the "result" is your own photo, for working on the interface).
+
+## How photo try-on works
+
+1. The browser shrinks your photo to at most 1536 px and keeps it in the page; nothing is saved on the server.
+2. When you paste a product link, the server fetches the page and reads the product photos from its Open Graph and JSON-LD tags. A direct link to a photo also works. Some shops block automated visits; in that case paste the photo's own address or upload the photo.
+3. "Try it on" sends your photo and up to three garment photos to Google's Gemini image model with instructions to keep your face, body and background unchanged and reproduce the garment faithfully.
+
+The server only fetches public `https` addresses and refuses private network addresses, since it fetches whatever link a visitor pastes.
+
+The generated image is an approximation: color, pattern and drape are usually close, but it cannot tell you whether a specific size fits. Use the Fit and color page for sizing.
+
+## What Fit and color does
 
 - **Body profile:** enter height, chest/bust, waist, hips and inseam in inches or centimeters, or start from a body-shape preset. The mannequin is drawn to your proportions, including its height against a ruler.
 - **Try-on:** pick garments from the rack and layer a top, a bottom (or a dress) and a jacket. Each garment is drawn from its real finished measurements, so a size that's too small shows pull lines and one that's too big hangs loose.
@@ -27,7 +50,8 @@ node --test tests/*.test.js
 
 ## Ideas for next steps
 
-- Photo try-on: detect body landmarks in a user's photo with a pose model such as MediaPipe Pose, then warp garment images onto it, or call a diffusion try-on model (IDM-VTON-style) through an API.
+- Combine the two parts: use the measurements and size advice to tell the image model how loose or tight the chosen size should look.
+- Host it so other people can use it, with sign-in and a per-user limit, since each try-on costs money.
 - Real product data: import retailers' size charts per brand, since sizing varies a lot between brands.
 - Fit feedback: let users record "bought M, it was tight" to adjust future recommendations.
 - Side and back views, and more garment types.
