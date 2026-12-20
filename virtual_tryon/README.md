@@ -20,7 +20,7 @@ Other settings: `PORT` (default 3000), `TRYON_MODEL` (default `gemini-2.5-flash-
 ## How photo try-on works
 
 1. The browser shrinks your photo to at most 1536 px and keeps it in the page; nothing is saved on the server.
-2. When you paste a product link, the server fetches the page and reads the product photos from its Open Graph and JSON-LD tags. A direct link to a photo also works. Some shops block automated visits; in that case paste the photo's own address or upload the photo.
+2. When you paste a product link, the server fetches the page and reads the product photos from its Open Graph and JSON-LD tags. A direct link to a photo also works. Uniqlo links are handled without visiting the page: the photo addresses are built from the product number in the link. Some shops, H&M among them, block automated visits; in that case paste the photo's own address (right-click the product photo and copy its address) or upload the photo.
 3. "Try it on" sends your photo and up to three garment photos to Google's Gemini image model with instructions to keep your face, body and background unchanged and reproduce the garment faithfully.
 
 The server only fetches public `https` addresses and refuses private network addresses, since it fetches whatever link a visitor pastes.

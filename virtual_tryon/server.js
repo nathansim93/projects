@@ -144,7 +144,35 @@ function parseProduct(html, pageUrl) {
   return { title: String(title).slice(0, 140), images: clean.slice(0, 8) };
 }
 
+// Uniqlo product pages refuse automated visits, but photo addresses follow from the product link itself.
+const UNIQLO_COLORS = ['00', '01', '03', '05', '08', '09', '11', '15', '30', '32', '34', '56', '57', '64', '67', '69'];
+
+function uniqloImages(link) {
+  let u;
+  try { u = new URL(link); } catch { return null; }
+  const m = /^\/([a-z]{2})\/[a-z]{2}\/products\/E(\d{6})-\d{3}/i.exec(u.pathname);
+  if (!/(^|\.)uniqlo\.com$/i.test(u.hostname) || !m) return null;
+  const region = m[1].toLowerCase(), id = m[2];
+  const chosen = (u.searchParams.get('colorDisplayCode') || '').replace(/\D/g, '').slice(0, 2);
+  const codes = chosen ? [chosen, ...UNIQLO_COLORS.filter((c) => c !== chosen)] : UNIQLO_COLORS;
+  return { id, urls: codes.map((c) => `https://image.uniqlo.com/UQ/ST3/${region}/imagesgoods/${id}/item/${region}goods_${c}_${id}_3x4.jpg`) };
+}
+
+async function resolveUniqlo(link, guess) {
+  const checks = await Promise.all(guess.urls.map(async (url) => {
+    try {
+      const res = await fetch(url, { method: 'HEAD', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000) });
+      return res.ok ? url : null;
+    } catch { return null; }
+  }));
+  const images = checks.filter(Boolean).slice(0, 8);
+  if (!images.length) throw new HttpError(422, 'No photos found for that Uniqlo product. Paste the product photo\'s own address or upload it instead.');
+  return { title: `Uniqlo item ${guess.id}`, source: 'uniqlo.com', link, images };
+}
+
 async function resolveGarment(link) {
+  const uniqlo = uniqloImages(link);
+  if (uniqlo) return resolveUniqlo(link, uniqlo);
   const got = await fetchPublic(link, 'text/html,application/xhtml+xml,image/*;q=0.9', MAX_IMAGE);
   const host = new URL(got.url).hostname.replace(/^www\d?\./, '');
   if (got.type.startsWith('image/')) return { title: 'Garment photo', source: host, link: got.url, images: [got.url] };
@@ -193,7 +221,7 @@ async function generateTryOn(person, garments, note) {
     const msg = (json.error && json.error.message) || `status ${res.status}`;
     console.error('try-on API error:', res.status, msg);
     if (res.status === 429) throw new HttpError(429, 'The image service is busy or out of quota. Try again in a minute.');
-    if (res.status === 401 || res.status === 403) throw new HttpError(503, 'The image service rejected the API key.');
+    if (res.status === 401 || res.status === 403 || /api key/i.test(msg)) throw new HttpError(503, 'The image service rejected the API key.');
     throw new HttpError(502, `The image service returned an error: ${msg}`);
   }
   const cand = json.candidates && json.candidates[0];
@@ -275,4 +303,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseProduct, isPrivateAddress, server };
+module.exports = { parseProduct, isPrivateAddress, uniqloImages, server };

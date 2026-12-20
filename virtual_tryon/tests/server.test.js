@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseProduct, isPrivateAddress } = require('../server.js');
+const { parseProduct, isPrivateAddress, uniqloImages } = require('../server.js');
 
 test('reads product photos and name from JSON-LD and Open Graph tags', () => {
   const html = `<html><head><title>Shop</title>
@@ -23,4 +23,12 @@ test('a page with no product photo yields no images', () => {
 test('private and loopback addresses are recognised', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.0.9', '172.20.0.1', '169.254.169.254', '::1', 'fd00::1']) assert.ok(isPrivateAddress(ip), ip);
   for (const ip of ['8.8.8.8', '151.101.1.1', '2606:4700::1']) assert.ok(!isPrivateAddress(ip), ip);
+});
+
+test('Uniqlo links map to photo addresses, chosen color first', () => {
+  const g = uniqloImages('https://www.uniqlo.com/us/en/products/E455365-000/00?colorDisplayCode=69&sizeDisplayCode=004');
+  assert.equal(g.id, '455365');
+  assert.equal(g.urls[0], 'https://image.uniqlo.com/UQ/ST3/us/imagesgoods/455365/item/usgoods_69_455365_3x4.jpg');
+  assert.equal(uniqloImages('https://www.uniqlo.com/us/en/women'), null);
+  assert.equal(uniqloImages('https://notuniqlo.com/us/en/products/E455365-000'), null);
 });
