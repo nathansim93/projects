@@ -24,7 +24,7 @@ const crypto = require('node:crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = process.env.GEMINI_API_KEY || '';
-const MODEL = process.env.TRYON_MODEL || 'gemini-2.5-flash-image';
+const MODEL = process.env.TRYON_MODEL || 'gemini-3.1-flash-image';
 const DESCRIBE_MODEL = process.env.DESCRIBE_MODEL || 'gemini-flash-latest';
 const MOCK = process.env.TRYON_MOCK === '1'; // returns the person photo unchanged, for UI work without a key
 // When the app is on the public internet, a passcode keeps strangers from spending the API credit.
@@ -201,12 +201,12 @@ const KINDS = new Set(['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessor
 
 // Shop photos often show a whole outfit. Ask a fast vision model which item is the product, so the
 // try-on step can be told exactly what to copy. Returns { kind: 'auto' } when it cannot tell.
-async function describeGarment(images, title) {
+async function describeGarment(images, title, hint) {
   const unknown = { kind: 'auto', description: '' };
   if (MOCK || !API_KEY || !images.length) return unknown;
   const several = images.length > 1;
   const text = `These ${several ? `${images.length} photos are` : 'photo is'} from a clothing shop's product page.${several ? ' They show the SAME product in different colors, each styled with other clothes. The product is the item that appears in every photo with the same cut while its color changes between photos; garments that differ in cut, or stay the same color, are only styling.' : ' The photo may show a model wearing other clothes as styling.'}${title ? ` The page title is "${title}".` : ''}
-Identify the single item that is for sale. Give its kind, and a description of it as it appears in the FIRST photo: color, cut and material in at most 12 words, for example "black wide-leg cotton trousers".`;
+${KINDS.has(hint) ? `The shopper says the item for sale is the ${NOUNS[hint]}. Describe that item and report its kind as "${hint}".` : 'Identify the single item that is for sale.'} Give its kind, and a description of it as it appears in the FIRST photo: color, cut and material in at most 12 words, for example "black wide-leg cotton trousers".`;
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(DESCRIBE_MODEL)}:generateContent`, {
       method: 'POST',
@@ -302,7 +302,7 @@ function splitDataUrl(dataUrl) {
 // How each kind of product goes onto the person.
 const ACTIONS = {
   top: (d, n) => `Replace the top the person is wearing with the ${d} from product image ${n}.`,
-  bottom: (d, n) => `Replace the trousers, shorts or skirt the person is wearing with the ${d} from product image ${n}.`,
+  bottom: (d, n) => `Replace the trousers, shorts or skirt the person is wearing with the ${d} from product image ${n}. Leave the person's top untouched: same length, same hem, and if it hangs over the waistband in the first image it still hangs over the new waistband. Do not tuck it in or shorten it.`,
   dress: (d, n) => `Replace the person's top and bottoms with the ${d} from product image ${n}.`,
   outerwear: (d, n) => `Put the ${d} from product image ${n} on the person as an outer layer over their top.`,
   shoes: (d, n) => `Replace the person's shoes with the ${d} from product image ${n}.`,
@@ -337,10 +337,9 @@ function nearestRatio(size) {
   return Object.keys(RATIOS).reduce((best, k) => (Math.abs(Math.log(RATIOS[k] / (w / h))) < Math.abs(Math.log(RATIOS[best] / (w / h))) ? k : best));
 }
 
-async function generateTryOn(person, garments, note, items, size) {
-  if (MOCK) return person;
-  if (!API_KEY) throw new HttpError(503, 'Photo try-on is not set up yet: start the server with GEMINI_API_KEY set.');
-  const parts = [{ text: PROMPT(garments.map((_, i) => items[i] || {}), note) }, { inline_data: splitDataUrl(person) }, ...garments.map((g) => ({ inline_data: splitDataUrl(g) }))];
+// One call to the image model. `nudge` is added when a first attempt left the clothing unchanged.
+async function generateOnce(person, garments, note, items, size, nudge) {
+  const parts = [{ text: PROMPT(items, note) + (nudge ? '\n\nA previous attempt returned the photo with the clothing unchanged. That is wrong: the named product must visibly replace what the person is wearing, in the product\'s own color.' : '') }, { inline_data: splitDataUrl(person) }, ...garments.map((g) => ({ inline_data: splitDataUrl(g) }))];
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`, {
@@ -368,6 +367,47 @@ async function generateTryOn(person, garments, note, items, size) {
     throw new HttpError(422, `The image service declined this request (${why}). Try a different photo.`);
   }
   return `data:${img.mimeType || img.mime_type || 'image/png'};base64,${img.data}`;
+}
+
+// Asks a fast vision model whether the result really shows the products on the person.
+// Returns true or false, or null when the check itself could not run.
+async function looksApplied(person, result, items) {
+  const list = items.map((it, i) => `${i + 1}. ${[it.kind, it.description].filter(Boolean).join(': ')}`).join('\n');
+  const text = `Image A is a person's original photo. Image B is meant to be the same photo after a virtual try-on of:\n${list}\nCompare the clothing in A and B. Is the person in image B clearly wearing every listed item, in that item's color, in place of what they wore in A? Answer false if the clothing in B looks the same as in A.`;
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(DESCRIBE_MODEL)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text }, { inline_data: splitDataUrl(person) }, { inline_data: splitDataUrl(result) }] }],
+        generationConfig: { responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { applied: { type: 'BOOLEAN' } }, required: ['applied'] } },
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const json = await res.json();
+    if (!res.ok) return null;
+    return JSON.parse(json.candidates[0].content.parts.map((p) => p.text || '').join('')).applied === true;
+  } catch { return null; }
+}
+
+async function generateTryOn(person, garments, note, items, size) {
+  if (MOCK) return { image: person, items, applied: null };
+  if (!API_KEY) throw new HttpError(503, 'Photo try-on is not set up yet: start the server with GEMINI_API_KEY set.');
+  // The image model needs to be told exactly which item to copy. Describe any garment that arrives without a description.
+  items = await Promise.all(items.map(async (it, i) => {
+    if (it.description) return it;
+    const about = await describeGarment([splitDataUrl(garments[i])], '', it.kind);
+    return { kind: KINDS.has(it.kind) ? it.kind : about.kind, description: about.description };
+  }));
+  spendOne();
+  let image = await generateOnce(person, garments, note, items, size, false);
+  let applied = await looksApplied(person, image, items);
+  if (applied === false) {
+    spendOne();
+    image = await generateOnce(person, garments, note, items, size, true);
+    applied = await looksApplied(person, image, items);
+  }
+  return { image, items, applied };
 }
 
 /* ---------- access control and spending limit ---------- */
@@ -450,9 +490,8 @@ async function api(req, res, url) {
   if (url.pathname === '/api/tryon' && req.method === 'POST') {
     const { person, garments, note, kinds, details, size } = await readJson(req);
     if (!person || !Array.isArray(garments) || !garments.length || garments.length > 3) throw new HttpError(400, 'Send one photo of yourself and one to three garments.');
-    if (!MOCK) spendOne();
     const image = await generateTryOn(person, garments, String(note || '').slice(0, 300), garments.map((_, i) => ({ kind: String((kinds || [])[i] || ''), description: String((details || [])[i] || '').slice(0, 120) })), size);
-    return send(res, 200, { image });
+    return send(res, 200, { image: image.image, details: image.items.map((it) => it.description || ''), kinds: image.items.map((it) => it.kind || 'auto'), applied: image.applied });
   }
   throw new HttpError(404, 'Not found.');
 }

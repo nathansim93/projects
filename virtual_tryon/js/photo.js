@@ -80,7 +80,7 @@
       pick.type = 'button'; pick.className = 'tile-pick'; pick.setAttribute('aria-pressed', Boolean(g.picked));
       const img = document.createElement('img');
       img.src = garmentSrc(g); img.alt = ''; img.loading = 'lazy';
-      const name = document.createElement('span'); name.className = 'tile-name'; name.textContent = g.title;
+      const name = document.createElement('span'); name.className = 'tile-name'; name.textContent = g.description || g.title;
       const src = document.createElement('span'); src.className = 'tile-src'; src.textContent = g.picked ? 'Selected' : g.source;
       if ((g.kind || 'auto') === 'auto') li.classList.add('needs-kind');
       pick.append(img, name, src);
@@ -100,7 +100,7 @@
       if (g.images.length > 1) {
         const next = document.createElement('button');
         next.type = 'button'; next.textContent = `Photo ${(g.idx || 0) + 1}/${g.images.length}`; next.title = 'Show another product photo';
-        next.addEventListener('click', () => { g.idx = ((g.idx || 0) + 1) % g.images.length; renderCloset(); saveCloset(); });
+        next.addEventListener('click', () => { g.idx = ((g.idx || 0) + 1) % g.images.length; g.description = ''; g.guide = null; renderCloset(); saveCloset(); });
         tools.append(next);
       }
       const rm = document.createElement('button');
@@ -310,7 +310,14 @@
       const res = await fetch('/api/tryon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: state.person, garments, kinds: picked.map((g) => g.kind || 'auto'), details: picked.map((g) => g.description || ''), size: state.personSize, note: $('note').value }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'The try-on failed. Try again.');
-      const result = { image: data.image, names: picked.map((g) => g.description || g.title).join(' + ') };
+      // Keep what the server worked out about each garment, so the next try-on and the size card can use it.
+      picked.forEach((g, i) => {
+        if (!g.description && data.details && data.details[i]) g.description = data.details[i];
+        if ((g.kind || 'auto') === 'auto' && data.kinds && data.kinds[i]) g.kind = data.kinds[i];
+      });
+      saveCloset(); renderCloset();
+      const result = { image: data.image, names: picked.map((g) => g.description || g.title).join(' + '), unsure: data.applied === false };
+      if (result.unsure) showError($('go-error'), 'The image model may not have changed the clothing this time. Press "Try it on" again, or pick another photo of the item.');
       state.results.unshift(result); state.results.length = Math.min(state.results.length, 8);
       state.shown = result; state.view = 'after';
       renderMirror();
