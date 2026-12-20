@@ -346,13 +346,13 @@
 
   function heightRuler(g, profile, unit) {
     const { y } = g;
-    let s = `<line x1="40" y1="${n(y.top)}" x2="40" y2="${FLOOR}" stroke="#b9b3a9" stroke-width="1" />`;
-    s += `<line x1="34" y1="${n(y.top)}" x2="${CX - 30}" y2="${n(y.top)}" stroke="#b9b3a9" stroke-width="0.8" stroke-dasharray="3 3" />`;
+    let s = `<line x1="40" y1="${n(y.top)}" x2="40" y2="${FLOOR}" stroke="#141414" stroke-width="1" />`;
+    s += `<line x1="34" y1="${n(y.top)}" x2="${CX - 30}" y2="${n(y.top)}" stroke="#141414" stroke-width="0.8" stroke-dasharray="3 3" />`;
     for (let i = 0; i <= profile.height; i += 12) {
-      s += `<line x1="36" y1="${n(FLOOR - i * PX)}" x2="44" y2="${n(FLOOR - i * PX)}" stroke="#b9b3a9" />`;
+      s += `<line x1="36" y1="${n(FLOOR - i * PX)}" x2="44" y2="${n(FLOOR - i * PX)}" stroke="#141414" />`;
     }
     const label = unit === 'cm' ? `${Math.round(profile.height * 2.54)} cm` : `${Math.floor(profile.height / 12)}′${Math.round(profile.height % 12)}″`;
-    s += `<text x="48" y="${n(y.top + 4)}" font-size="12" fill="#6f685e">${label}</text>`;
+    s += `<text x="48" y="${n(y.top + 4)}" font-size="12" fill="#141414" font-weight="700">${label}</text>`;
     return s;
   }
 
