@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FitRoom: virtual try-on</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true">◐</span> FitRoom <small>Try it on before you buy it</small></div>
+    <div class="seg" id="unit-toggle" aria-label="Units"></div>
+  </header>
+
+  <main class="layout">
+    <!-- Body profile -->
+    <section class="panel profile" aria-labelledby="profile-h">
+      <h2 id="profile-h">Your body</h2>
+      <div class="seg wide" id="chart-toggle" aria-label="Size chart"></div>
+      <p class="label">Start from a body shape</p>
+      <div class="chips" id="presets"></div>
+      <div id="measurements"></div>
+      <p class="hint">Measure around the fullest part of the chest and hips and the narrowest part of the waist. Inseam runs from the crotch to the ankle.</p>
+      <h3>Skin tone</h3>
+      <div class="swatches" id="skin-swatches"></div>
+      <h3>Undertone</h3>
+      <div class="seg wide" id="undertone" aria-label="Undertone"></div>
+      <p class="hint">Not sure? Look at the veins on your wrist: blue or purple means cool, green means warm, and a mix of both means neutral.</p>
+    </section>
+
+    <!-- Fitting room -->
+    <section class="panel stage-wrap" aria-labelledby="stage-h">
+      <div class="stage-head">
+        <h2 id="stage-h">Fitting room</h2>
+        <button type="button" id="fit-toggle" class="toggle" aria-pressed="true">Fit callouts</button>
+      </div>
+      <svg id="stage" role="img" aria-label="Your avatar wearing the selected outfit"></svg>
+      <div class="stage-foot">
+        <span id="total"></span>
+        <button type="button" id="clear-outfit" class="link">Clear outfit</button>
+      </div>
+      <h3>Wearing</h3>
+      <ul class="outfit" id="outfit-list"></ul>
+      <form id="save-look" class="save-look">
+        <input id="look-name" type="text" placeholder="Name this look" aria-label="Look name" maxlength="40" />
+        <button type="submit">Save look</button>
+      </form>
+      <h3>Saved looks</h3>
+      <ul class="outfit" id="looks"></ul>
+    </section>
+
+    <!-- Shop + advice -->
+    <section class="panel shop" aria-labelledby="shop-h">
+      <h2 id="shop-h">The rack</h2>
+      <div class="seg scroll" id="filters" aria-label="Filter"></div>
+      <div class="catalog" id="catalog"></div>
+
+      <div id="editor" hidden>
+        <h2 id="editor-title"></h2>
+        <p class="label">Size <small>★ = best for you</small></p>
+        <div class="seg sizes" id="sizes"></div>
+        <div id="inseam-row" hidden>
+          <p class="label">Inseam</p>
+          <div class="seg sizes" id="inseams"></div>
+        </div>
+        <p class="label">Color</p>
+        <div class="swatches" id="colors"></div>
+        <h3>Fit check</h3>
+        <div id="fit-report"></div>
+      </div>
+      <h3>Color match</h3>
+      <div id="color-report"></div>
+    </section>
+  </main>
+
+  <footer class="foot">Fit is estimated from typical US size charts and your measurements. Real garments vary by brand.</footer>
+
+  <script src="js/data.js"></script>
+  <script src="js/fit.js"></script>
+  <script src="js/color.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
