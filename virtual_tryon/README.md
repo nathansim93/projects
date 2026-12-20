@@ -17,6 +17,15 @@ Then open http://localhost:3000. The server has no dependencies and needs Node 2
 
 Other settings: `PORT` (default 3000), `TRYON_MODEL` (default `gemini-2.5-flash-image`), `DESCRIBE_MODEL` (default `gemini-flash-latest`), and `TRYON_MOCK=1` to run without a key (the "result" is your own photo, for working on the interface).
 
+## Size advice on the photo page
+
+Enter height and weight (and tape measurements if you have them). For each selected garment the page shows:
+
+- **A size from a typical US chart**, worked out in the browser (`js/sizing.js`). Chest, waist and hips are estimated from height and weight with rough population averages unless tape measurements are given.
+- **A size from the shop's own size guide**: upload a screenshot of the size chart from the product page. A vision model reads the chart, compares it with your measurements, and returns the size, an alternative, and the numbers it used so you can check them.
+
+Shops such as Uniqlo and H&M block automated visits, so the size guide cannot be fetched from the link; the screenshot is the way in.
+
 ## Putting it online
 
 The app is a single Node web service with no dependencies, so any Node host works. On Render (render.com): create a Web Service from this repository, choose the branch that holds the app, set Root Directory to `virtual_tryon`, Build Command to `npm install` and Start Command to `npm start`, and add these environment variables:

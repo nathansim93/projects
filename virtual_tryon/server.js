@@ -10,6 +10,7 @@
  *   GET  /api/health            is photo try-on configured?
  *   POST /api/garment {url}     read a product page and return its photos and which item is for sale
  *   POST /api/describe {image}  work out which item an uploaded garment photo shows
+ *   POST /api/size              read a screenshot of a shop's size guide and recommend a size
  *   GET  /api/image?url=        fetch a product photo (retailer sites block cross-site reads)
  *   POST /api/tryon             person photo + garment photos -> generated try-on image
  */
@@ -235,6 +236,61 @@ async function describeFromUrls(urls, title) {
   return describeGarment(images, title);
 }
 
+/* ---------- size advice from a shop's own size guide ---------- */
+
+const inches = (v) => (Number(v) > 0 ? `${Number(v).toFixed(1)} in (${(Number(v) * 2.54).toFixed(0)} cm)` : 'unknown');
+
+// Reads a screenshot of a size guide and compares it with the shopper's measurements.
+async function adviseSize(chart, body, item) {
+  if (MOCK) return { readable: true, size: 'M', alternative: '', confidence: 'low', chart_type: 'body', summary: 'Demo mode: this is a placeholder answer.', rows: [] };
+  if (!API_KEY) throw new HttpError(503, 'Size advice from a size guide needs GEMINI_API_KEY.');
+  const b = body || {};
+  const text = `The image is a screenshot of an online shop's size guide. The shopper wants to buy: ${[item.kind, item.description].filter(Boolean).join(': ') || 'a clothing item'}.
+
+The shopper (${b.sex === 'womens' ? "women's" : "men's"} sizing):
+- Height: ${b.heightCm ? `${Number(b.heightCm).toFixed(0)} cm (${(b.heightCm / 2.54).toFixed(0)} in)` : 'unknown'}
+- Weight: ${b.weightKg ? `${Number(b.weightKg).toFixed(0)} kg (${(b.weightKg * 2.2046).toFixed(0)} lb)` : 'unknown'}
+- Chest or bust: ${inches(b.chest)}
+- Waist: ${inches(b.waist)}
+- Hips: ${inches(b.hips)}
+- Inseam: ${inches(b.inseam)}
+${b.estimated ? 'The chest, waist, hips and inseam are ESTIMATES from height and weight, not tape measurements, so they may be off by an inch or two.' : 'These are tape measurements.'}
+
+Do this:
+1. Read the chart exactly. Note its unit, and whether it lists BODY measurements or GARMENT measurements. A flat garment width (for example "body width" or "chest width") must be doubled to compare with a body circumference, and a garment needs to be larger than the body: about 2 to 6 in at the chest for tops, and at least equal at the waist for bottoms.
+2. Recommend the single size that fits this shopper best for this kind of item. Chest matters most for tops and jackets; waist and hips for trousers, shorts and skirts. If the chart uses height or weight, use those. If the shopper falls between two sizes, recommend the larger and name the other as the alternative.
+3. In rows, list each measurement you used: the shopper's value, the chart's range for the recommended size (with unit), and a short verdict.
+4. If the shopper is outside every size on the chart, recommend the nearest size and say so plainly in the summary.
+If the image is not a readable size guide, set readable to false and explain in the summary. The summary is one or two plain sentences for the shopper.`;
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(DESCRIBE_MODEL)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text }, { inline_data: splitDataUrl(chart) }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              readable: { type: 'BOOLEAN' }, size: { type: 'STRING' }, alternative: { type: 'STRING' },
+              confidence: { type: 'STRING', enum: ['high', 'medium', 'low'] }, chart_type: { type: 'STRING', enum: ['body', 'garment', 'unknown'] },
+              summary: { type: 'STRING' },
+              rows: { type: 'ARRAY', items: { type: 'OBJECT', properties: { measure: { type: 'STRING' }, yours: { type: 'STRING' }, chart: { type: 'STRING' }, verdict: { type: 'STRING' } }, required: ['measure', 'yours', 'chart', 'verdict'] } },
+            },
+            required: ['readable', 'size', 'confidence', 'chart_type', 'summary', 'rows'],
+          },
+        },
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch (e) { throw new HttpError(502, 'The size check did not respond. Try again.'); }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) { console.error('size error:', res.status, json.error && json.error.message); throw new HttpError(502, 'The size check failed. Try again.'); }
+  try { return JSON.parse(json.candidates[0].content.parts.map((p) => p.text || '').join('')); } catch { throw new HttpError(502, 'The size check gave an unreadable answer. Try again.'); }
+}
+
 /* ---------- try-on generation ---------- */
 
 function splitDataUrl(dataUrl) {
@@ -381,6 +437,10 @@ async function api(req, res, url) {
   if (url.pathname === '/api/describe' && req.method === 'POST') {
     const { image } = await readJson(req);
     return send(res, 200, await describeGarment([splitDataUrl(image)]));
+  }
+  if (url.pathname === '/api/size' && req.method === 'POST') {
+    const { chart, body, kind, description } = await readJson(req);
+    return send(res, 200, await adviseSize(chart, body, { kind: KINDS.has(kind) ? kind : '', description: String(description || '').slice(0, 120) }));
   }
   if (url.pathname === '/api/image' && req.method === 'GET') {
     const got = await fetchPublic(url.searchParams.get('url') || '', 'image/avif,image/webp,image/*', MAX_IMAGE);

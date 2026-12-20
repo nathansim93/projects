@@ -9,6 +9,19 @@
   const state = { person: null, closet: [], results: [], shown: null, view: 'after', busy: false, ready: false };
 
   try { state.closet = (JSON.parse(localStorage.getItem(STORE)) || []).filter((g) => g && Array.isArray(g.images)); } catch (e) { /* start empty */ }
+  const BODY_STORE = 'fitroom.body.v1';
+  let body = { sex: 'mens', unit: 'us', heightCm: null, weightKg: null, chest: null, waist: null, hips: null };
+  try { body = { ...body, ...(JSON.parse(localStorage.getItem(BODY_STORE)) || {}) }; } catch (e) { /* start empty */ }
+
+  // Measurements in inches: tape values where given, otherwise estimated from height and weight.
+  function bodyNow() {
+    if (!body.heightCm || !body.weightKg) return null;
+    const est = Sizing.estimateBody(body.sex, body.heightCm, body.weightKg);
+    const taped = ['chest', 'waist', 'hips'].filter((k) => body[k] > 0);
+    return { sex: body.sex, heightCm: body.heightCm, weightKg: body.weightKg, inseam: est.inseam,
+      chest: body.chest || est.chest, waist: body.waist || est.waist, hips: body.hips || est.hips, estimated: taped.length < 3 };
+  }
+
   const saveCloset = () => {
     // Uploaded garments hold large image data; only linked ones are remembered.
     try { localStorage.setItem(STORE, JSON.stringify(state.closet.filter((g) => !g.upload))); } catch (e) { /* storage unavailable */ }
@@ -98,6 +111,106 @@
       list.append(li);
     });
     updateGo();
+    renderSizes();
+  }
+
+  /* ---------- size advice ---------- */
+
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const SIZABLE = ['top', 'bottom', 'dress', 'outerwear'];
+
+  function renderSizes() {
+    const list = $('sizes');
+    list.textContent = '';
+    const picked = state.closet.filter((g) => g.picked);
+    const me = bodyNow();
+    if (!picked.length) { list.append(el('li', 'empty', 'Pick an item to see which size to get.')); return; }
+    for (const g of picked) {
+      const li = el('li', 'size-card');
+      li.append(el('strong', 'size-name', g.description || g.title));
+      const kind = g.kind || 'auto';
+      if (kind === 'auto') li.append(el('p', 'hint', 'Choose the item type on the garment to check its size.'));
+      else if (!SIZABLE.includes(kind)) li.append(el('p', 'hint', 'Size advice covers tops, bottoms, dresses and outerwear.'));
+      else if (!me) li.append(el('p', 'hint', 'Enter your height and weight in step 1.'));
+      else {
+        const t = Sizing.typicalSize(kind, me, me.sex);
+        const row = el('p', 'size-line');
+        row.append(el('span', 'size-badge', t.size), el('span', null, ` on a typical US ${me.sex === 'womens' ? "women's" : "men's"} chart`));
+        li.append(row);
+        if (t.outside) li.append(el('p', 'hint', t.outside === 'above' ? 'Your measurements are above this chart; look for extended sizes.' : 'Your measurements are below this chart; look for petite or smaller sizes.'));
+        if (g.guide) {
+          const r = g.guide;
+          const grow = el('p', 'size-line');
+          grow.append(el('span', 'size-badge guide', r.readable ? r.size : '?'), el('span', null, r.readable ? ` from this shop's size guide (${r.confidence} confidence)` : ' That image could not be read as a size guide.'));
+          li.append(grow, el('p', 'size-summary', r.summary));
+          if (r.readable && r.alternative) li.append(el('p', 'hint', `Also consider: ${r.alternative}`));
+          if (r.readable && r.rows && r.rows.length) {
+            const table = el('table', 'size-table');
+            for (const x of r.rows) { const tr = el('tr'); tr.append(el('th', null, x.measure), el('td', null, `You: ${x.yours}`), el('td', null, `Size ${r.size}: ${x.chart}`), el('td', null, x.verdict)); table.append(tr); }
+            li.append(table);
+          }
+        }
+        const label = el('label', 'link size-upload', g.busy ? 'Reading the size guide…' : g.guide ? "Check a different size guide" : "Check against this shop's size guide");
+        const input = el('input'); input.type = 'file'; input.accept = 'image/png,image/jpeg,image/webp'; input.hidden = true; input.disabled = Boolean(g.busy);
+        input.addEventListener('change', () => input.files[0] && checkGuide(g, input.files[0]));
+        label.append(input);
+        li.append(label);
+        if (!g.guide) li.append(el('p', 'hint', "Take a screenshot of the size chart on the product page and upload it. The typical chart is only a starting point: brands differ."));
+        if (g.guideError) li.append(el('p', 'form-error', g.guideError));
+      }
+      list.append(li);
+    }
+  }
+
+  async function checkGuide(g, file) {
+    g.busy = true; g.guideError = ''; renderSizes();
+    try {
+      const chart = await fileToJpeg(file, 1800);
+      const res = await fetch('/api/size', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chart, body: bodyNow(), kind: g.kind, description: g.description || g.title }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'The size check failed.');
+      g.guide = data;
+      saveCloset();
+    } catch (e) { g.guideError = e instanceof TypeError ? 'The FitRoom server is not reachable.' : e.message; }
+    g.busy = false; renderSizes();
+  }
+
+  function syncBodyForm() {
+    const us = body.unit === 'us';
+    $('b-sex').value = body.sex; $('b-unit').value = body.unit;
+    $('b-ft-wrap').hidden = !us; $('b-cm-wrap').hidden = us;
+    $('b-weight').placeholder = us ? 'lb' : 'kg';
+    $('b-tape-unit').textContent = us ? 'inches' : 'centimeters';
+    const totalIn = body.heightCm ? body.heightCm / 2.54 : null;
+    $('b-ft').value = totalIn ? Math.floor(totalIn / 12) : '';
+    $('b-in').value = totalIn ? Math.round((totalIn % 12) * 2) / 2 : '';
+    $('b-cm').value = body.heightCm ? Math.round(body.heightCm) : '';
+    $('b-weight').value = body.weightKg ? Math.round(us ? body.weightKg * 2.2046 : body.weightKg) : '';
+    for (const k of ['chest', 'waist', 'hips']) $(`b-${k}`).value = body[k] ? Math.round((us ? body[k] : body[k] * 2.54) * 2) / 2 : '';
+    describeBody();
+  }
+
+  function describeBody() {
+    const me = bodyNow();
+    const us = body.unit === 'us';
+    const f = (v) => (us ? `${v}″` : `${Math.round(v * 2.54)} cm`);
+    $('body-summary').textContent = me
+      ? `${me.estimated ? 'Estimated from your height and weight' : 'Using your tape measurements'}: chest ${f(me.chest)}, waist ${f(me.waist)}, hips ${f(me.hips)}.${me.estimated ? ' Add tape measurements for a more accurate size.' : ''}`
+      : 'Enter your height and weight to get a size for each item.';
+  }
+
+  function readBodyForm() {
+    const us = $('b-unit').value === 'us';
+    const num = (id) => { const v = parseFloat($(id).value); return v > 0 ? v : null; };
+    body.sex = $('b-sex').value;
+    if (us) { const ft = num('b-ft'), inch = parseFloat($('b-in').value) || 0; body.heightCm = ft ? (ft * 12 + inch) * 2.54 : null; }
+    else body.heightCm = num('b-cm');
+    const w = num('b-weight');
+    body.weightKg = w ? (us ? w / 2.2046 : w) : null;
+    for (const k of ['chest', 'waist', 'hips']) { const v = num(`b-${k}`); body[k] = v ? (us ? v : v / 2.54) : null; }
+    try { localStorage.setItem(BODY_STORE, JSON.stringify(body)); } catch (e) { /* storage unavailable */ }
+    describeBody();
+    renderSizes();
   }
 
   function updateGo() {
@@ -239,6 +352,10 @@
     if (/^https:\/\/\S+$/.test(text)) { setMode('link'); addLink(text); }
   });
   $('go').addEventListener('click', tryOn);
+  for (const id of ['b-sex', 'b-ft', 'b-in', 'b-cm', 'b-weight', 'b-chest', 'b-waist', 'b-hips']) $(id).addEventListener('input', readBodyForm);
+  // Switching units keeps the same body and just shows it in the other units.
+  $('b-unit').addEventListener('change', () => { body.unit = $('b-unit').value; try { localStorage.setItem(BODY_STORE, JSON.stringify(body)); } catch (e) { /* ignore */ } syncBodyForm(); renderSizes(); });
+  syncBodyForm();
   $('view-toggle').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { state.view = b.dataset.view; renderMirror(); } });
 
   function checkServer() {
