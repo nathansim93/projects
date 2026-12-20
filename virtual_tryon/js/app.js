@@ -26,7 +26,9 @@
     } catch (e) { /* ignore corrupt storage */ }
     return structuredClone(DEFAULT);
   }
-  function save() { localStorage.setItem(STORE, JSON.stringify(state)); }
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* storage unavailable: keep working in memory */ }
+  }
 
   const toUnit = (inches) => (state.unit === 'cm' ? inches * 2.54 : inches);
   const fromUnit = (v) => (state.unit === 'cm' ? v / 2.54 : v);
