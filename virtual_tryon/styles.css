@@ -263,3 +263,13 @@ label.link { cursor: pointer; }
 .size-table td { padding: 5px 6px; border-top: 1px solid var(--soft); color: var(--muted); }
 .size-upload { display: inline-block; margin-top: 8px; cursor: pointer; }
 .size-card .hint { margin: 6px 0 0; }
+
+.brand-form { display: flex; gap: 6px; margin: 8px 0; }
+.brand-form input { flex: 1; padding: 7px 8px; border: 1.5px solid var(--ink); border-radius: 0; font: inherit; font-size: 16px; background: var(--paper); color: var(--ink); }
+.brand-form button { border: 0; background: var(--ink); color: var(--paper); padding: 7px 14px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.brand-form button:not(:disabled):hover { background: var(--pin); }
+.brand-form button:disabled { background: var(--soft); color: var(--muted); }
+.advice { border-top: 1px solid var(--soft); margin-top: 8px; padding-top: 4px; }
+.chart summary { cursor: pointer; font-size: 13px; font-weight: 600; margin: 6px 0; }
+.size-line.typical { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--soft); color: var(--muted); }
+.size-line.typical .size-badge { background: var(--soft); color: var(--ink); font-size: 15px; }

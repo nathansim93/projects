@@ -11,6 +11,7 @@
  *   POST /api/garment {url}     read a product page and return its photos and which item is for sale
  *   POST /api/describe {image}  work out which item an uploaded garment photo shows
  *   POST /api/size              read a screenshot of a shop's size guide and recommend a size
+ *   POST /api/sizeguide         look up a brand's published size guide and recommend a size
  *   GET  /api/image?url=        fetch a product photo (retailer sites block cross-site reads)
  *   POST /api/tryon             person photo + garment photos -> generated try-on image
  */
@@ -19,6 +20,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const dns = require('node:dns').promises;
+const os = require('node:os');
+const { brandFromHost } = require('./js/brands.js');
 const net = require('node:net');
 const crypto = require('node:crypto');
 
@@ -26,6 +29,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = process.env.GEMINI_API_KEY || '';
 const MODEL = process.env.TRYON_MODEL || 'gemini-3.1-flash-image';
 const DESCRIBE_MODEL = process.env.DESCRIBE_MODEL || 'gemini-flash-latest';
+const LOOKUP_MODEL = process.env.LOOKUP_MODEL || DESCRIBE_MODEL;
 const MOCK = process.env.TRYON_MOCK === '1'; // returns the person photo unchanged, for UI work without a key
 // When the app is on the public internet, a passcode keeps strangers from spending the API credit.
 const PASSCODE = process.env.APP_PASSWORD || '';
@@ -180,7 +184,7 @@ async function resolveUniqlo(link, guess) {
   if (!images.length) throw new HttpError(422, 'No photos found for that Uniqlo product. Paste the product photo\'s own address or upload it instead.');
   // Comparing color variants shows which garment is the product: it is the one whose color changes.
   const about = await describeFromUrls(images.slice(0, 3));
-  return { title: about.description || `Uniqlo item ${guess.id}`, source: 'uniqlo.com', link, images, ...about };
+  return { title: about.description || `Uniqlo item ${guess.id}`, source: 'uniqlo.com', brand: 'Uniqlo', link, images, ...about };
 }
 
 async function resolveGarment(link) {
@@ -188,11 +192,11 @@ async function resolveGarment(link) {
   if (uniqlo) return resolveUniqlo(link, uniqlo);
   const got = await fetchPublic(link, 'text/html,application/xhtml+xml,image/*;q=0.9', MAX_IMAGE);
   const host = new URL(got.url).hostname.replace(/^www\d?\./, '');
-  if (got.type.startsWith('image/')) return { title: 'Garment photo', source: host, link: got.url, images: [got.url], ...(await describeFromUrls([got.url])) };
+  if (got.type.startsWith('image/')) return { title: 'Garment photo', source: host, brand: brandFromHost(host), link: got.url, images: [got.url], ...(await describeFromUrls([got.url])) };
   if (got.body.length > MAX_PAGE) throw new HttpError(413, 'That page is too large to read.');
   const product = parseProduct(got.body.toString('utf8'), got.url);
   if (!product.images.length) throw new HttpError(422, `No product photo found on ${host}. Paste the photo's own address or upload it instead.`);
-  return { title: product.title || host, source: host, link: got.url, images: product.images, ...(await describeFromUrls(product.images.slice(0, 1), product.title)) };
+  return { title: product.title || host, source: host, brand: brandFromHost(host), link: got.url, images: product.images, ...(await describeFromUrls(product.images.slice(0, 1), product.title)) };
 }
 
 /* ---------- working out which item in a product photo is for sale ---------- */
@@ -242,10 +246,11 @@ const inches = (v) => (Number(v) > 0 ? `${Number(v).toFixed(1)} in (${(Number(v)
 
 // Reads a screenshot of a size guide and compares it with the shopper's measurements.
 async function adviseSize(chart, body, item) {
+  const fromText = typeof chart === 'object';
   if (MOCK) return { readable: true, size: 'M', alternative: '', confidence: 'low', chart_type: 'body', summary: 'Demo mode: this is a placeholder answer.', rows: [] };
   if (!API_KEY) throw new HttpError(503, 'Size advice from a size guide needs GEMINI_API_KEY.');
   const b = body || {};
-  const text = `The image is a screenshot of an online shop's size guide. The shopper wants to buy: ${[item.kind, item.description].filter(Boolean).join(': ') || 'a clothing item'}.
+  const text = `${fromText ? `Below is ${chart.brand}'s size guide as JSON:\n${chart.text}\n` : "The image is a screenshot of an online shop's size guide."} The shopper wants to buy: ${[item.kind, item.description].filter(Boolean).join(': ') || 'a clothing item'}.
 
 The shopper (${b.sex === 'womens' ? "women's" : "men's"} sizing):
 - Height: ${b.heightCm ? `${Number(b.heightCm).toFixed(0)} cm (${(b.heightCm / 2.54).toFixed(0)} in)` : 'unknown'}
@@ -261,14 +266,14 @@ Do this:
 2. Recommend the single size that fits this shopper best for this kind of item. Chest matters most for tops and jackets; waist and hips for trousers, shorts and skirts. If the chart uses height or weight, use those. If the shopper falls between two sizes, recommend the larger and name the other as the alternative.
 3. In rows, list each measurement you used: the shopper's value, the chart's range for the recommended size (with unit), and a short verdict.
 4. If the shopper is outside every size on the chart, recommend the nearest size and say so plainly in the summary.
-If the image is not a readable size guide, set readable to false and explain in the summary. The summary is one or two plain sentences for the shopper.`;
+If there is no readable size guide, set readable to false and explain in the summary. The summary is one or two plain sentences for the shopper.`;
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(DESCRIBE_MODEL)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
       body: JSON.stringify({
-        contents: [{ parts: [{ text }, { inline_data: splitDataUrl(chart) }] }],
+        contents: [{ parts: fromText ? [{ text }] : [{ text }, { inline_data: splitDataUrl(chart) }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -289,6 +294,63 @@ If the image is not a readable size guide, set readable to false and explain in 
   const json = await res.json().catch(() => ({}));
   if (!res.ok) { console.error('size error:', res.status, json.error && json.error.message); throw new HttpError(502, 'The size check failed. Try again.'); }
   try { return JSON.parse(json.candidates[0].content.parts.map((p) => p.text || '').join('')); } catch { throw new HttpError(502, 'The size check gave an unreadable answer. Try again.'); }
+}
+
+/* ---------- looking up a brand's own size guide ---------- */
+
+const GUIDE_CACHE_FILE = path.join(os.tmpdir(), 'fitroom-size-guides.json');
+let guideCache = {};
+try { guideCache = JSON.parse(fs.readFileSync(GUIDE_CACHE_FILE, 'utf8')); } catch { /* no cache yet */ }
+const GUIDE_TTL = 30 * 24 * 3600 * 1000;
+const CATEGORY = { top: 'tops (shirts, T-shirts, sweaters)', outerwear: 'jackets and coats', bottom: 'bottoms (trousers, jeans, shorts)', dress: 'dresses' };
+
+// Asks a model with web search for the brand's published size chart. The answer is cached per brand,
+// sizing and category, because charts rarely change and every lookup costs a little.
+async function lookupSizeGuide(brand, sex, kind) {
+  const key = `${brand.toLowerCase()}|${sex}|${kind}`;
+  const hit = guideCache[key];
+  if (hit && Date.now() - hit.at < GUIDE_TTL) return hit.guide;
+  const who = sex === 'womens' ? "women's" : "men's";
+  const text = `Find the official ${brand} size guide for ${who} ${CATEGORY[kind]}, as published by ${brand} for the United States (use the international chart if there is no US one). Search the web for it.
+
+Report BODY measurements for every size the brand offers in that category, from the smallest to the largest, including extended sizes. If the brand only publishes garment measurements, report those and set basis to "garment". Copy the brand's numbers exactly; never invent or interpolate values. If you cannot find this brand's own chart, set found to false.
+
+Reply with only a JSON object in a \`\`\`json block:
+{"found": boolean, "brand": string, "category": string, "unit": "in" or "cm", "basis": "body" or "garment", "sizes": [{"size": string, "chest": string, "waist": string, "hips": string, "inseam": string, "height": string, "weight": string}], "fit_note": string, "source": string}
+Use "" for a measurement the chart does not list. fit_note is one sentence on how this brand's sizing tends to run, or "". source is the name or address of the page the chart came from, or "".`;
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(LOOKUP_MODEL)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
+      body: JSON.stringify({ contents: [{ parts: [{ text }] }], tools: [{ google_search: {} }] }),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch (e) { throw new HttpError(502, 'The size guide lookup did not respond. Try again.'); }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) { console.error('size guide lookup error:', res.status, json.error && json.error.message); throw new HttpError(502, 'The size guide lookup failed. Try again, or upload a screenshot of the size chart.'); }
+  const cand = (json.candidates || [])[0] || {};
+  const out = ((cand.content || {}).parts || []).map((p) => p.text || '').join('');
+  const block = /```json\s*([\s\S]*?)```/.exec(out) || /(\{[\s\S]*\})/.exec(out);
+  let guide;
+  try { guide = JSON.parse(block[1]); } catch { throw new HttpError(502, 'The size guide lookup gave an unreadable answer. Try again, or upload a screenshot of the size chart.'); }
+  if (!guide.found || !Array.isArray(guide.sizes) || guide.sizes.length < 2) throw new HttpError(404, `No published size guide was found for ${brand}. Upload a screenshot of the size chart from the product page instead.`);
+  // Web pages the search actually used, when the service reports them.
+  const web = ((cand.groundingMetadata || {}).groundingChunks || []).map((c) => c.web).filter(Boolean).slice(0, 4).map((w) => ({ title: String(w.title || ''), url: String(w.uri || '') }));
+  guide = { brand: String(guide.brand || brand), category: String(guide.category || ''), unit: guide.unit === 'cm' ? 'cm' : 'in', basis: guide.basis === 'garment' ? 'garment' : 'body',
+    sizes: guide.sizes.slice(0, 30).map((r) => Object.fromEntries(['size', 'chest', 'waist', 'hips', 'inseam', 'height', 'weight'].map((k) => [k, String(r[k] || '').slice(0, 40)]))),
+    fit_note: String(guide.fit_note || '').slice(0, 300), source: String(guide.source || '').slice(0, 200), web };
+  guideCache[key] = { at: Date.now(), guide };
+  try { fs.writeFileSync(GUIDE_CACHE_FILE, JSON.stringify(guideCache)); } catch { /* cache is optional */ }
+  return guide;
+}
+
+async function sizeFromBrandGuide(brand, body, item) {
+  if (MOCK) return { readable: true, size: 'M', alternative: '', confidence: 'low', chart_type: 'body', summary: 'Demo mode: this is a placeholder answer.', rows: [], guide: { brand, unit: 'in', basis: 'body', sizes: [], fit_note: '', source: '', web: [] } };
+  if (!API_KEY) throw new HttpError(503, 'Looking up a size guide needs GEMINI_API_KEY.');
+  const guide = await lookupSizeGuide(brand, (body || {}).sex === 'womens' ? 'womens' : 'mens', item.kind);
+  const advice = await adviseSize({ brand: guide.brand, text: JSON.stringify({ unit: guide.unit, basis: guide.basis, sizes: guide.sizes }) }, body, item);
+  return { ...advice, guide };
 }
 
 /* ---------- try-on generation ---------- */
@@ -478,6 +540,13 @@ async function api(req, res, url) {
     const { image } = await readJson(req);
     return send(res, 200, await describeGarment([splitDataUrl(image)]));
   }
+  if (url.pathname === '/api/sizeguide' && req.method === 'POST') {
+    const { brand, body, kind, description } = await readJson(req);
+    const name = String(brand || '').replace(/[^\p{L}\p{N} &'.+-]/gu, '').trim().slice(0, 60);
+    if (!name) throw new HttpError(400, 'Enter the brand first.');
+    if (!CATEGORY[kind]) throw new HttpError(400, 'Size guides cover tops, bottoms, dresses and outerwear.');
+    return send(res, 200, await sizeFromBrandGuide(name, body, { kind, description: String(description || '').slice(0, 120) }));
+  }
   if (url.pathname === '/api/size' && req.method === 'POST') {
     const { chart, body, kind, description } = await readJson(req);
     return send(res, 200, await adviseSize(chart, body, { kind: KINDS.has(kind) ? kind : '', description: String(description || '').slice(0, 120) }));
@@ -497,7 +566,7 @@ async function api(req, res, url) {
 }
 
 function serveStatic(res, pathname) {
-  const rel = pathname === '/' ? 'photo.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
   const file = path.resolve(ROOT, rel);
   const ext = path.extname(file);
   const inside = file.startsWith(ROOT + path.sep);
@@ -522,7 +591,7 @@ if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`FitRoom running at http://localhost:${PORT}`);
     console.log(PASSCODE ? 'Passcode protection is on.' : 'No APP_PASSWORD set: anyone who can reach this address can use it.');
-    console.log(MOCK ? 'Mock mode: try-on returns your photo unchanged.' : API_KEY ? `Photo try-on ready (model ${MODEL}).` : 'GEMINI_API_KEY is not set: photo try-on is off, fit and color tools still work.');
+    console.log(MOCK ? 'Mock mode: try-on returns your photo unchanged.' : API_KEY ? `Photo try-on ready (model ${MODEL}).` : 'GEMINI_API_KEY is not set: try-on and size lookups are off.');
   });
 }
 

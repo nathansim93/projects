@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FitRoom: virtual try-on</title>
-  <meta name="claude:search" content="A virtual fitting room where you enter your body measurements and try clothes on a mannequin drawn to your proportions. Pick tops, bottoms, dresses and jackets in different sizes and colors to see fit callouts, a recommended size, and a color score for your skin tone and undertone. Similar to an online size finder or personal color analysis tool." />
+  <meta name="claude:search" content="A virtual try-on page where you upload a photo of yourself, add clothes by pasting product links from online shops or uploading garment photos, and get a realistic generated image of yourself wearing them. It also recommends a size from the brand's size guide using your height and weight. Also called an AI fitting room or outfit preview." />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,600..900&family=Figtree:wght@400..800&display=swap" />
   <link rel="stylesheet" href="styles.css" />
@@ -12,79 +12,99 @@
 <body>
   <header class="topbar">
     <div class="brand">FitRoom <small>Try it on before you buy it</small></div>
-    <div class="controls">
-      <nav class="seg" aria-label="Pages"><a href="photo.html">Photo try-on</a><a class="on" href="index.html" aria-current="page">Fit and color</a></nav>
-      <div class="seg" id="unit-toggle" aria-label="Units"></div>
-    </div>
   </header>
 
-  <main class="layout">
-    <!-- Body profile -->
-    <section class="panel profile" aria-labelledby="profile-h">
-      <h2 id="profile-h">Your body</h2>
-      <div class="seg wide" id="chart-toggle" aria-label="Size chart"></div>
-      <p class="label">Start from a body shape</p>
-      <div class="chips" id="presets"></div>
-      <div id="measurements"></div>
-      <p class="hint">Measure around the fullest part of the chest and hips and the narrowest part of the waist. Inseam runs from the crotch to the ankle.</p>
-      <h3>Skin tone</h3>
-      <div class="swatches" id="skin-swatches"></div>
-      <h3>Undertone</h3>
-      <div class="seg wide" id="undertone" aria-label="Undertone"></div>
-      <p class="hint">Not sure? Look at the veins on your wrist: blue or purple means cool, green means warm, and a mix of both means neutral.</p>
-    </section>
+  <p class="notice" id="notice" hidden></p>
+  <form class="notice lock" id="lock" hidden>
+    <label for="passcode">This FitRoom is private. Enter the passcode to use it.</label>
+    <input id="passcode" type="password" autocomplete="current-password" required />
+    <button type="submit">Unlock</button>
+    <span id="lock-error" role="alert"></span>
+  </form>
 
-    <!-- Fitting room -->
-    <section class="panel stage-wrap" aria-labelledby="stage-h">
-      <div class="stage-head">
-        <h2 id="stage-h">Fitting room</h2>
-        <button type="button" id="fit-toggle" class="toggle" aria-pressed="true">Fit callouts</button>
+  <main class="layout photo-layout">
+    <section class="panel" aria-labelledby="you-h">
+      <h2 id="you-h">1. Your photo</h2>
+      <label class="drop" id="person-drop">
+        <input type="file" id="person-file" accept="image/png,image/jpeg,image/webp" />
+        <img id="person-thumb" alt="Your photo" hidden />
+        <span id="person-prompt"><strong>Choose a photo</strong> or drop one here</span>
+      </label>
+      <p class="hint">Works best with a front-facing, full-body or waist-up photo in good light, with your arms away from your body. Your photo is kept in this browser for next time and is sent only to generate the try-on. <button type="button" class="link" id="person-remove" hidden>Remove photo</button></p>
+
+      <h3>Your size details <small>for size advice</small></h3>
+      <div class="body-form" id="body-form">
+        <label>Sizing <select id="b-sex"><option value="mens">Men's</option><option value="womens">Women's</option></select></label>
+        <label>Units <select id="b-unit"><option value="us">ft, lb</option><option value="metric">cm, kg</option></select></label>
+        <label id="b-ft-wrap">Height <span class="pair"><input id="b-ft" type="number" inputmode="numeric" min="3" max="7" placeholder="ft" aria-label="Height, feet" /><input id="b-in" type="number" inputmode="decimal" min="0" max="11.5" step="0.5" placeholder="in" aria-label="Height, inches" /></span></label>
+        <label id="b-cm-wrap" hidden>Height <input id="b-cm" type="number" inputmode="decimal" min="120" max="220" placeholder="cm" /></label>
+        <label>Weight <input id="b-weight" type="number" inputmode="decimal" min="30" max="500" placeholder="lb" /></label>
       </div>
-      <svg id="stage" role="img" aria-label="Your avatar wearing the selected outfit"></svg>
-      <div class="stage-foot">
-        <span id="total"></span>
-        <button type="button" id="clear-outfit" class="link">Clear outfit</button>
-      </div>
-      <h3>Wearing</h3>
-      <ul class="outfit" id="outfit-list"></ul>
-      <form id="save-look" class="save-look">
-        <input id="look-name" type="text" placeholder="Name this look" aria-label="Look name" maxlength="40" />
-        <button type="submit">Save look</button>
-      </form>
-      <h3>Saved looks</h3>
-      <ul class="outfit" id="looks"></ul>
-    </section>
-
-    <!-- Shop + advice -->
-    <section class="panel shop" aria-labelledby="shop-h">
-      <h2 id="shop-h">The rack</h2>
-      <div class="seg scroll" id="filters" aria-label="Filter"></div>
-      <div class="catalog" id="catalog"></div>
-
-      <div id="editor" hidden>
-        <h2 id="editor-title"></h2>
-        <p class="label">Size <small>★ = best for you</small></p>
-        <div class="seg sizes" id="sizes"></div>
-        <div id="inseam-row" hidden>
-          <p class="label">Inseam</p>
-          <div class="seg sizes" id="inseams"></div>
+      <details class="tape">
+        <summary>I know my tape measurements</summary>
+        <div class="body-form">
+          <label>Chest or bust <input id="b-chest" type="number" inputmode="decimal" min="20" max="200" step="0.5" /></label>
+          <label>Waist <input id="b-waist" type="number" inputmode="decimal" min="20" max="200" step="0.5" /></label>
+          <label>Hips <input id="b-hips" type="number" inputmode="decimal" min="20" max="200" step="0.5" /></label>
         </div>
-        <p class="label">Color</p>
-        <div class="swatches" id="colors"></div>
-        <h3>Fit check</h3>
-        <div id="fit-report"></div>
+        <p class="hint">Optional, in <span id="b-tape-unit">inches</span>. These replace the estimates and make size advice more accurate.</p>
+      </details>
+      <p class="hint" id="body-summary">Enter your height and weight to get a size for each item.</p>
+
+      <h2 id="closet-h" class="step">2. What do you want to try on?</h2>
+      <div class="seg wide" id="add-mode" role="group" aria-label="How to add clothing">
+        <button type="button" data-mode="link" class="on">Paste a link</button><button type="button" data-mode="photo">Upload a photo</button>
       </div>
-      <h3>Color match</h3>
-      <div id="color-report"></div>
+      <div id="add-link">
+        <form id="link-form" class="save-look">
+          <input id="link-input" type="url" inputmode="url" placeholder="https://www.uniqlo.com/…" aria-label="Product link" required />
+          <button type="submit" id="link-add">Add</button>
+        </form>
+        <p class="hint">Paste a product page from any online shop, or the address of a product photo. Uniqlo links work directly. Some shops block automated visits: for those, switch to Upload a photo.</p>
+      </div>
+      <div id="add-photo" hidden>
+        <label class="drop" id="garment-drop">
+          <input type="file" id="garment-file" accept="image/png,image/jpeg,image/webp" multiple />
+          <span><strong>Choose photos</strong> of the clothing, or drop them here</span>
+        </label>
+        <p class="hint">Any picture of the item works: a product photo, a screenshot from a shop, or a photo of something you own. You can also paste a copied image anywhere on this page.</p>
+      </div>
+      <p class="form-error" id="link-error" role="alert" hidden></p>
+      <ul class="closet" id="closet" aria-label="Your clothes"></ul>
+
+      <h2 class="step">3. Try it on</h2>
+      <label class="label" for="note">Styling note <small>optional</small></label>
+      <input id="note" class="text" type="text" maxlength="200" placeholder="For example: tucked in, sleeves rolled up" />
+      <button type="button" id="go" class="primary" disabled>Try it on</button>
+      <p class="hint" id="go-hint">Add your photo and pick up to three garments.</p>
+    </section>
+
+    <section class="panel result-panel" aria-labelledby="result-h">
+      <div class="stage-head">
+        <h2 id="result-h">Mirror</h2>
+        <div class="seg" id="view-toggle" hidden>
+          <button type="button" data-view="after" class="on">After</button><button type="button" data-view="before">Before</button>
+        </div>
+      </div>
+      <div class="mirror" id="mirror">
+        <img id="mirror-img" alt="" hidden />
+        <p id="mirror-empty">Your try-on will appear here.</p>
+        <div class="working" id="working" hidden><span class="tape-spin" aria-hidden="true"></span><span id="working-text" role="status">Fitting the garment…</span></div>
+      </div>
+      <p class="form-error" id="go-error" role="alert" hidden></p>
+      <div class="stage-foot"><span id="result-caption"></span><a class="link" id="download" download="fitroom-try-on.png" hidden>Download image</a></div>
+      <h3>What size should you get?</h3>
+      <ul class="sizes" id="sizes"></ul>
+      <h3 id="history-h" hidden>Earlier results</h3>
+      <ul class="history" id="history"></ul>
     </section>
   </main>
 
-  <footer class="foot">Fit is estimated from typical US size charts and your measurements. Real garments vary by brand.</footer>
+  <footer class="foot">Try-on images are generated by an AI model and are an approximation: color and drape are usually close, but the picture does not show whether a size fits. Use the size advice under the mirror for that. Brand size guides are looked up by an AI model, so check them against the shop's own chart before ordering.</footer>
 
-  <script src="js/data.js"></script>
-  <script src="js/fit.js"></script>
-  <script src="js/color.js"></script>
-  <script src="js/render.js"></script>
-  <script src="js/app.js"></script>
+  <datalist id="brand-list"></datalist>
+  <script src="js/brands.js"></script>
+  <script src="js/sizing.js"></script>
+  <script src="js/photo.js"></script>
 </body>
 </html>
